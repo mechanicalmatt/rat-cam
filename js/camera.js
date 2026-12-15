@@ -2,10 +2,13 @@
 // Places are fractions of the source picture. A keyframe's x, y is the spot that lands on the rat's place on screen.
 export const SAFE = { left: .08, right: .80, top: .31, bottom: .70 }; // clear of the big caption, the icons and the username
 export const DEFAULTS = { move: .5, zoom: .5, beat: .3, open: .5, tx: .54, ty: .43 };
-export const OPEN_TIME = .5;
+export const OPEN_TIME = .5; // seconds, unless the examples say otherwise
 const lerp = (a, b, k) => a + (b - a) * k;
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const ease = k => 1 - (1 - clamp(k)) ** 3;
+
+// how far around each moment the camera averages the rat's path: long is loose, short is tight
+export const followTime = move => lerp(.75, .08, Math.sqrt(move));
 
 // the biggest 9:16 crop of the source, as fractions
 export function shape(W, H) { const a = 9 / 16; return W / H > a ? { w: H * a / W, h: 1 } : { w: 1, h: W / a / H }; }
@@ -40,7 +43,7 @@ export const pose = (keys, t) => ({ t, x: curve(keys, t, 'x'), y: curve(keys, t,
 // the part of the source picture to show at time t
 export function viewAt(plan, t) {
   const p = pose(plan.keys, t), { s, shape: f } = plan; let z = p.z;
-  if (t < OPEN_TIME) z *= 1 - .3 * s.open * (1 - ease(t / OPEN_TIME));
+  const o = s.openTime || OPEN_TIME; if (t < o) z *= 1 - .3 * s.open * (1 - ease(t / o));
   for (const h of plan.hits) { const d = t - h.t; if (d > -.07 && d < .45) z *= 1 + h.v * (d < 0 ? ease(1 + d / .07) : (1 - d / .45) ** 2); }
   z = clamp(z, 1, plan.cap * 1.2);
   const w = f.w / z, h = f.h / z;
@@ -51,7 +54,7 @@ export function onScreen(plan, track, t) { const v = viewAt(plan, t), p = headAt
 export function makePlan({ track, song, W, H, dur, s, edits = [] }) {
   const f = shape(W, H), cap = zoomCap(W, H), dt = 1 / 30, n = Math.max(3, Math.ceil(dur / dt) + 1), m = s.move, m2 = Math.sqrt(m);
   const raw = Array.from({ length: n }, (_, i) => headAt(track, i * dt)), X = raw.map(p => p.x), Y = raw.map(p => p.y);
-  const sig = lerp(.75, .08, m2) / dt, sx = smooth(X, sig), sy = smooth(Y, sig), slowX = smooth(X, 1.4 / dt), slowY = smooth(Y, 1.4 / dt), nx = smooth(X, .07 / dt), ny = smooth(Y, .07 / dt);
+  const sig = followTime(m) / dt, sx = smooth(X, sig), sy = smooth(Y, sig), slowX = smooth(X, 1.4 / dt), slowY = smooth(Y, 1.4 / dt), nx = smooth(X, .07 / dt), ny = smooth(Y, .07 / dt);
   // how much the rat is moving now, next to its own biggest moves
   const speed = smooth(Float64Array.from(raw, (_, i) => i ? Math.hypot((nx[i] - nx[i - 1]) / f.w, (ny[i] - ny[i - 1]) / f.h) / dt : 0), .25 / dt);
   const big = Math.max(.12, [...speed].sort((a, b) => a - b)[Math.floor(n * .95)]);

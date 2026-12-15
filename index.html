@@ -21,6 +21,14 @@
     <label class="btn main wide" for="file">Choose a video</label>
     <input id="file" type="file" accept="video/*">
     <p class="quiet">The video stays on this phone.</p>
+    <div class="teach">
+      <h2>Teach it your style</h2>
+      <p class="quiet">Add rat videos you already edited. It copies how close, how fast and how bold the camera is.</p>
+      <label class="btn wide" for="examples">Add finished videos</label>
+      <input id="examples" type="file" accept="video/*" multiple>
+      <div id="exampleList" class="chips"></div>
+      <p id="taught" class="quiet" role="status"></p>
+    </div>
     <p id="problem" class="problem" role="alert" hidden></p>
   </div>
 </section>

@@ -17,8 +17,9 @@ button:disabled { opacity: .4; cursor: default; }
 .plain { background: none; border: 0; color: var(--dim); min-height: 44px; padding: 8px 6px; }
 .quiet { color: var(--dim); font-size: 14px; margin: 0; } .problem { color: var(--bad); margin: 0; }
 
+#start { overflow: auto; } .teach { display: grid; gap: 10px; margin-top: 22px; padding-top: 22px; border-top: 1px solid var(--line); position: relative; }
 .hero { margin: auto 0; padding: 28px; display: grid; gap: 18px; } .hero > p:first-of-type { font-size: 19px; margin: 0; max-width: 24ch; }
-#file { position: absolute; width: 1px; height: 1px; opacity: 0; } #file:focus-visible { outline: none; } label:has(+ #file:focus-visible) { outline: 2px solid var(--brass); outline-offset: 2px; }
+input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; } input[type=file]:focus-visible { outline: none; } label:has(+ input[type=file]:focus-visible) { outline: 2px solid var(--brass); outline-offset: 2px; }
 
 .stage { flex: 1 1 0; min-height: 0; display: grid; place-items: center; padding: 0 12px; overflow: hidden; container-type: size; }
 .stage > canvas { display: block; max-width: 100%; max-height: 100%; border-radius: 10px; }

@@ -1,11 +1,12 @@
 import { Clip, mend } from './media.js';
 import { makePlan, versions, viewAt, pose, headAt } from './camera.js';
 import { understand, stamp } from './words.js';
+import { Drift, measure, blend, toSettings } from './style.js';
 
 const $ = id => document.getElementById(id), video = $('video');
 const st = { clip: null, marks: [], raw: [], track: [], song: null, options: [], s: null, edits: [], plan: null, past: [], screen: 'start', holdFrom: null, drag: null };
-let ring = null, markAt = 0, markPic = null, fixing = false, url = null, ready = null;
-export const app = { st, load, video }; // used by the test page
+let teach = null, ring = null, markAt = 0, markPic = null, fixing = false, url = null, ready = null;
+export const app = { st, load, video, learn }; // used by the test page
 
 function show(name) { st.screen = name; for (const s of document.querySelectorAll('section')) s.classList.toggle('on', s.id === name); }
 function fail(e) { console.error(e); show('start'); video.pause(); $('problem').textContent = e.message || 'Something went wrong. Try that video again.'; $('problem').hidden = false; }
@@ -14,6 +15,7 @@ const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? 
 // ---- choose
 $('file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) load(f).catch(fail); };
 async function load(file) {
+  teach = null;
   $('problem').hidden = true; st.clip = null;
   const clip = await Clip.open(file); if (clip.dur < 1) throw new Error('That video is shorter than a second. Pick a longer one.');
   Object.assign(st, { clip, marks: [], raw: [], song: null, edits: [], past: [], holdFrom: null });
@@ -29,9 +31,45 @@ function remember() {
   while (list.length && !store.set('clips', list)) list.pop();
 }
 
+// ---- learn from finished videos
+$('examples').onchange = e => { const l = [...e.target.files]; e.target.value = ''; if (l.length) learn(l).catch(fail); };
+async function learn(files) {
+  $('problem').hidden = true; video.pause(); teach = { files, at: 0, done: 0, missed: [] }; await nextExample();
+}
+async function nextExample() {
+  const q = teach; if (!q) return;
+  for (; q.at < q.files.length; q.at++) {
+    try { st.clip = await Clip.open(q.files[q.at]); if (st.clip.dur < 3) throw new Error('shorter than 3 seconds'); await openMark(0); return; } catch (e) { console.warn(e); q.missed.push(`${q.files[q.at].name} could not be used: it is too short or not a video this phone can play.`); }
+  }
+  teach = null; st.clip = null; show('start'); listExamples();
+  $('taught').textContent = (q.done ? 'Learned. Your next video will have a version made this way.' : 'Nothing was learned.') + q.missed.map(m => ' ' + m).join('');
+}
+async function study(mark) {
+  const q = teach, clip = st.clip, file = q.files[q.at]; let lock = null;
+  try {
+    lock = await navigator.wakeLock?.request('screen').catch(() => null);
+    $('workTitle').textContent = q.files.length > 1 ? `Learning from video ${q.at + 1} of ${q.files.length}` : 'Learning from your video'; $('workStop').hidden = true; $('bar').value = 0; show('work');
+    const pic = $('workPic'), g = pic.getContext('2d'); pic.width = clip.w; pic.height = clip.h;
+    const look = (from, share) => (k, p) => { $('bar').value = from + k * share; g.drawImage(clip.pad, 0, 0); if (p) circle(g, p.x * pic.width, p.y * pic.height, p.size * pic.width / 2); };
+    const before = mark.t > .04 ? await clip.follow(mark, 0, look(0, .2)) : [], after = await clip.follow(mark, clip.dur + 1, look(.2, .4)), raw = [...before.filter(p => p.t < after[0].t - .001), ...after], track = mend(raw);
+    const song = await clip.song(), drift = new Drift(), rows = [];
+    await clip.each((t, f) => { const p = headAt(track, t); rows.push({ ...p, t, ...drift.step(f, p) }); }, look(.6, .4));
+    const list = store.get('examples', []).filter(e => e.id !== id(file)); list.push({ id: id(file), name: file.name, ...measure(rows, song, clip.H / clip.W) });
+    if (!store.set('examples', list.slice(-12))) throw new Error('This browser did not let the app remember your examples.'); q.done++;
+  } catch (e) { console.warn(e); q.missed.push(`The rat got lost in ${file.name}. Add it again and fit the circle closely to the head.`); } finally { lock?.release?.().catch(() => {}); }
+  q.at++; await nextExample().catch(fail);
+}
+function listExamples() {
+  const own = store.get('examples', []);
+  $('exampleList').replaceChildren(...own.map((e, i) => {
+    const b = document.createElement('button'); b.className = 'chip'; b.textContent = `${e.name.length > 22 ? e.name.slice(0, 20) + '…' : e.name} ✕`; b.setAttribute('aria-label', 'Forget ' + e.name);
+    b.onclick = () => { own.splice(i, 1); store.set('examples', own); $('taught').textContent = ''; listExamples(); }; return b;
+  }));
+}
+
 // ---- mark the head
 async function openMark(t, fix = false) {
-  fixing = fix; ring = null; markAt = t; $('ringTime').max = Math.max(0, st.clip.dur - .05); $('ringTime').value = t; $('markGo').disabled = true; $('markTitle').textContent = 'Tap the rat’s head'; show('mark'); await markFrame();
+  fixing = fix; ring = null; markAt = t; $('ringTime').max = Math.max(0, st.clip.dur - .05); $('ringTime').value = t; $('markGo').disabled = true; $('markTitle').textContent = 'Tap the rat’s head'; $('markGo').textContent = teach ? 'Learn this style' : 'Follow the rat'; show('mark'); await markFrame();
 }
 let busy = false;
 async function markFrame() {
@@ -51,9 +89,9 @@ $('markPic').onpointerdown = $('markPic').onpointermove = e => {
 };
 $('ringSize').oninput = () => { if (ring) { ring.size = size(); drawMark(); } };
 $('ringTime').oninput = e => { markAt = +e.target.value; ring = null; $('markGo').disabled = true; $('markTitle').textContent = 'Tap the rat’s head'; markFrame().catch(fail); };
-$('markBack').onclick = () => fixing ? show('edit') : show('start');
+$('markBack').onclick = () => { teach = null; show(fixing ? 'edit' : 'start'); };
 $('markGo').onclick = async () => {
-  const mark = { ...ring, t: markAt }; let lock = null;
+  const mark = { ...ring, t: markAt }; let lock = null; if (teach) return study(mark);
   try {
     lock = await navigator.wakeLock?.request('screen').catch(() => null);
     $('workTitle').textContent = 'Following the rat'; $('workStop').hidden = true; $('bar').value = 0; show('work');
@@ -69,7 +107,11 @@ $('markGo').onclick = async () => {
     if (fixing) { replan(); remember(); show('edit'); say('The rat is being followed again from there.'); } else { remember(); openPick(); }
   } catch (e) { fail(e); } finally { lock?.release?.().catch(() => {}); }
 };
-function settle() { st.track = mend(st.raw); st.options = versions(st.song).map(o => ({ ...o, plan: plan(o.s, []) })); }
+function settle() {
+  st.track = mend(st.raw); const list = versions(st.song), own = store.get('examples', []);
+  if (own.length) { list.pop(); list.unshift({ name: 'Like your examples', note: own.length > 1 ? `Learned from ${own.length} of your videos` : 'Learned from your video', s: toSettings(blend(own, st.song), { track: st.track, W: st.clip.W, H: st.clip.H, song: st.song }) }); }
+  st.options = list.map(o => ({ ...o, plan: plan(o.s, []) }));
+}
 const plan = (s, edits) => makePlan({ track: st.track, song: st.song, W: st.clip.W, H: st.clip.H, dur: st.clip.dur, s, edits });
 
 // ---- pick one of four
@@ -195,3 +237,4 @@ $('sendNotes').onclick = async () => {
   const text = 'Rat Cam notes:\n' + all.map(x => '- ' + x).join('\n');
   try { if (navigator.share) { await navigator.share({ text }); $('noteSay').textContent = 'Sent.'; } else { await navigator.clipboard.writeText(text); $('noteSay').textContent = 'Copied. Paste them into a message.'; } store.set('notes', []); listNotes(); } catch { $('noteSay').textContent = 'Not sent. Your notes are kept here.'; }
 };
+listExamples();

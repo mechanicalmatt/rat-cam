@@ -48,6 +48,15 @@ export class Clip {
     return out.reverse();
   }
 
+  // hand every frame (30 a second at most) to fn
+  async each(fn, progress) {
+    let seen = -1, paint = performance.now();
+    for await (const { canvas, timestamp: t } of this.small().canvases(await this.video.getFirstTimestamp())) {
+      if (seen >= 0 && t - seen < 1 / 34) continue; seen = t; fn(t, this.grab(canvas));
+      if (performance.now() - paint > 60) { progress?.(t / this.dur); await breathe(); paint = performance.now(); }
+    }
+  }
+
   async song() {
     const none = () => readSong(new Float32Array(0), 22050);
     if (!this.audio || !await this.audio.canDecode()) return none();
