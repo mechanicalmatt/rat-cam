@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14171c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Rat Cam">
+<link rel="manifest" href="app.webmanifest">
+<title>Rat Cam</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<video id="video" playsinline muted loop preload="auto" aria-hidden="true"></video>
+
+<section id="start" class="on">
+  <div class="hero">
+    <h1>Rat Cam</h1>
+    <p>Pick a video of the rat. The camera work gets done for you, four ways.</p>
+    <label class="btn main wide" for="file">Choose a video</label>
+    <input id="file" type="file" accept="video/*">
+    <p class="quiet">The video stays on this phone.</p>
+    <p id="problem" class="problem" role="alert" hidden></p>
+  </div>
+</section>
+
+<section id="mark">
+  <header><button class="plain" id="markBack">Back</button><h2 id="markTitle">Tap the rat’s head</h2><span></span></header>
+  <div class="stage"><canvas id="markPic" aria-label="A frame of the video. Tap the rat's head."></canvas></div>
+  <div class="tray">
+    <label class="row"><span>Circle size</span><input id="ringSize" type="range" min="4" max="45" step=".5" value="14"></label>
+    <label class="row"><span>Moment</span><input id="ringTime" type="range" min="0" max="1" step="any" value="0"></label>
+    <button class="btn main wide" id="markGo" disabled>Follow the rat</button>
+  </div>
+</section>
+
+<section id="work">
+  <header><span></span><h2 id="workTitle">Following the rat</h2><button class="plain" id="workStop" hidden>Cancel</button></header>
+  <div class="stage"><canvas id="workPic"></canvas></div>
+  <div class="tray"><progress id="bar" max="1" value="0"></progress><p class="quiet">Keep this page open until it finishes.</p></div>
+</section>
+
+<section id="pick">
+  <header><button class="plain" id="pickBack">New video</button><h2>Pick your favorite</h2><button class="plain" id="pickSound">Sound on</button></header>
+  <div class="grid" id="grid"></div>
+</section>
+
+<section id="edit">
+  <header><button class="plain" id="editBack">All four</button><button class="plain" id="undo" disabled>Undo</button><button class="btn main" id="save">Save video</button></header>
+  <div class="stage"><div class="frame"><canvas id="pic" aria-label="Preview. Drag to move the camera, pinch to zoom."></canvas><div id="guide" aria-hidden="true"><i class="cap">Your big caption</i><i class="icons"><b></b><b></b><b></b><b></b></i><i class="user">Username and caption</i></div></div></div>
+  <div class="tray">
+    <div class="transport"><button class="btn" id="play">Play</button><canvas id="line" aria-label="Timeline. Drag to move through the video."></canvas><output id="clock">0:00</output></div>
+    <form id="ask"><input id="words" type="text" autocomplete="off" enterkeyhint="go" aria-label="Type a change" placeholder="Try: hold still from 5 to 8"><button class="btn">Change</button></form>
+    <p id="reply" class="quiet" role="status">Pause, then drag the picture to move the camera. Pinch to zoom.</p>
+    <div id="edits" class="chips"></div>
+    <div class="chips tools"><button class="chip" id="hold">Hold still from here</button><button class="chip" id="fix">Camera lost the rat?</button><button class="chip" id="guides" aria-pressed="true">Show caption areas</button></div>
+    <label class="row"><span>Camera moves</span><input data-s="move" type="range" min="0" max="1" step=".01"></label>
+    <label class="row"><span>Zoom</span><input data-s="zoom" type="range" min="0" max="1" step=".01"></label>
+    <label class="row"><span>Zoom on beats</span><input data-s="beat" type="range" min="0" max="1" step=".01"></label>
+    <label class="row"><span>Opening zoom</span><input data-s="open" type="range" min="0" max="1" step=".01"></label>
+    <p id="sharp" class="quiet"></p>
+    <button class="plain" id="ideas">Write a note about this app</button>
+  </div>
+</section>
+
+<dialog id="done">
+  <h2>Your video is ready</h2>
+  <p>Choose TikTok, Instagram or Save Video on the next screen.</p>
+  <button class="btn main wide" id="share">Post or save</button>
+  <a class="btn wide" id="download">Save as a file</a>
+  <form method="dialog"><button class="plain wide">Keep editing</button></form>
+</dialog>
+
+<dialog id="notes">
+  <h2>What should change in this app?</h2>
+  <ul id="noteList"></ul>
+  <textarea id="note" rows="3" aria-label="Your note" placeholder="Example: the opening zoom is too fast"></textarea>
+  <button class="btn main wide" id="sendNotes">Send notes</button>
+  <p class="quiet" id="noteSay">You choose who gets them, by text or email.</p>
+  <form method="dialog"><button class="plain wide">Close</button></form>
+</dialog>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

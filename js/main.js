@@ -1,0 +1,197 @@
+import { Clip, mend } from './media.js';
+import { makePlan, versions, viewAt, pose, headAt } from './camera.js';
+import { understand, stamp } from './words.js';
+
+const $ = id => document.getElementById(id), video = $('video');
+const st = { clip: null, marks: [], raw: [], track: [], song: null, options: [], s: null, edits: [], plan: null, past: [], screen: 'start', holdFrom: null, drag: null };
+let ring = null, markAt = 0, markPic = null, fixing = false, url = null, ready = null;
+export const app = { st, load, video }; // used by the test page
+
+function show(name) { st.screen = name; for (const s of document.querySelectorAll('section')) s.classList.toggle('on', s.id === name); }
+function fail(e) { console.error(e); show('start'); video.pause(); $('problem').textContent = e.message || 'Something went wrong. Try that video again.'; $('problem').hidden = false; }
+const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } } };
+
+// ---- choose
+$('file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) load(f).catch(fail); };
+async function load(file) {
+  $('problem').hidden = true; st.clip = null;
+  const clip = await Clip.open(file); if (clip.dur < 1) throw new Error('That video is shorter than a second. Pick a longer one.');
+  Object.assign(st, { clip, marks: [], raw: [], song: null, edits: [], past: [], holdFrom: null });
+  if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(file); video.src = url; video.muted = true; video.load();
+  const old = store.get('clips', []).find(c => c.id === id(file));
+  if (old) { st.raw = old.raw.map(([t, x, y, size, ok]) => ({ t, x, y, size, ok: !!ok })); st.marks = old.marks; st.song = await clip.song(); settle(); if (old.s) { openEditor(old.s, old.edits); say('Picked up where you left off.'); } else openPick(); return; }
+  await openMark(0);
+}
+const id = f => `${f.name}|${f.size}`;
+function remember() {
+  const c = { id: id(st.clip.file), marks: st.marks, s: st.s, edits: st.edits, raw: st.raw.map(p => [+p.t.toFixed(4), +p.x.toFixed(4), +p.y.toFixed(4), +p.size.toFixed(4), p.ok ? 1 : 0]) };
+  const list = [c, ...store.get('clips', []).filter(q => q.id !== c.id)].slice(0, 5);
+  while (list.length && !store.set('clips', list)) list.pop();
+}
+
+// ---- mark the head
+async function openMark(t, fix = false) {
+  fixing = fix; ring = null; markAt = t; $('ringTime').max = Math.max(0, st.clip.dur - .05); $('ringTime').value = t; $('markGo').disabled = true; $('markTitle').textContent = 'Tap the rat’s head'; show('mark'); await markFrame();
+}
+let busy = false;
+async function markFrame() {
+  if (busy) return; busy = true;
+  try { let t; do { t = markAt; markPic = await st.clip.still(t); drawMark(); } while (t !== markAt); } finally { busy = false; }
+}
+function drawMark() {
+  if (!markPic) return; const c = $('markPic'); if (c.width !== markPic.width || c.height !== markPic.height) { c.width = markPic.width; c.height = markPic.height; } const g = c.getContext('2d'); g.drawImage(markPic, 0, 0);
+  if (ring) circle(g, ring.x * c.width, ring.y * c.height, ring.size * c.width / 2);
+}
+function circle(g, x, y, r) { const w = Math.max(2, g.canvas.width / 160); g.lineWidth = w * 2; g.strokeStyle = '#000a'; g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke(); g.lineWidth = w; g.strokeStyle = '#e3b04b'; g.stroke(); }
+const size = () => $('ringSize').value / 100;
+$('markPic').onpointerdown = $('markPic').onpointermove = e => {
+  if (e.type === 'pointermove' && !e.buttons) return; const b = e.target.getBoundingClientRect();
+  ring = { x: Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)), y: Math.max(0, Math.min(1, (e.clientY - b.top) / b.height)), size: size() };
+  $('markTitle').textContent = 'Fit the circle to the head'; $('markGo').disabled = false; drawMark();
+};
+$('ringSize').oninput = () => { if (ring) { ring.size = size(); drawMark(); } };
+$('ringTime').oninput = e => { markAt = +e.target.value; ring = null; $('markGo').disabled = true; $('markTitle').textContent = 'Tap the rat’s head'; markFrame().catch(fail); };
+$('markBack').onclick = () => fixing ? show('edit') : show('start');
+$('markGo').onclick = async () => {
+  const mark = { ...ring, t: markAt }; let lock = null;
+  try {
+    lock = await navigator.wakeLock?.request('screen').catch(() => null);
+    $('workTitle').textContent = 'Following the rat'; $('workStop').hidden = true; $('bar').value = 0; show('work');
+    const pic = $('workPic'), src = st.clip.pad; pic.width = src.width; pic.height = src.height; const g = pic.getContext('2d');
+    const look = (from, share) => (k, p) => { $('bar').value = from + k * share; g.drawImage(src, 0, 0); if (p) circle(g, p.x * pic.width, p.y * pic.height, p.size * pic.width / 2); };
+    const next = st.marks.filter(m => m.t > mark.t + .05).sort((a, b) => a.t - b.t)[0], end = next ? next.t : Infinity, stop = Math.min(end, st.clip.dur + 1), early = !st.marks.some(m => m.t <= mark.t + .05), backShare = early ? mark.t / (early && !next ? st.clip.dur : stop) : 0;
+    const before = early && mark.t > .04 ? await st.clip.follow(mark, 0, look(0, backShare)) : [], after = await st.clip.follow(mark, stop, look(backShare, 1 - backShare));
+    const from = after[0]?.t ?? mark.t;
+    st.raw = [...(early ? before.filter(p => p.t < from - .001) : st.raw.filter(p => p.t < from - .001)), ...after, ...st.raw.filter(p => p.t >= end)];
+    st.marks = [...st.marks.filter(m => Math.abs(m.t - mark.t) > .05), mark];
+    if (!st.raw.length) throw new Error('No frames could be read from that video.');
+    st.song ||= await st.clip.song(); settle();
+    if (fixing) { replan(); remember(); show('edit'); say('The rat is being followed again from there.'); } else { remember(); openPick(); }
+  } catch (e) { fail(e); } finally { lock?.release?.().catch(() => {}); }
+};
+function settle() { st.track = mend(st.raw); st.options = versions(st.song).map(o => ({ ...o, plan: plan(o.s, []) })); }
+const plan = (s, edits) => makePlan({ track: st.track, song: st.song, W: st.clip.W, H: st.clip.H, dur: st.clip.dur, s, edits });
+
+// ---- pick one of four
+function openPick() {
+  $('grid').replaceChildren(...st.options.map(o => {
+    const b = document.createElement('button'), c = document.createElement('canvas'), t = document.createElement('b'), n = document.createElement('span');
+    c.width = 360; c.height = 640; t.textContent = o.name; n.textContent = o.note; o.canvas = c; b.className = 'card'; b.append(c, t, n); b.onclick = () => openEditor({ ...o.s }, []); return b;
+  }));
+  show('pick'); video.muted = true; $('pickSound').textContent = 'Sound on'; video.play().catch(() => {});
+}
+$('pickSound').onclick = () => { video.muted = !video.muted; $('pickSound').textContent = video.muted ? 'Sound on' : 'Sound off'; if (video.paused) video.play().catch(() => {}); };
+$('pickBack').onclick = () => { video.pause(); show('start'); };
+
+// ---- edit
+function openEditor(s, edits) { Object.assign(st, { s: { ...s }, edits: [...edits], past: [], holdFrom: null }); video.muted = false; replan(); remember(); show('edit'); sizeLine(); if (!video.paused) video.play().catch(() => {}); }
+function replan() {
+  st.plan = plan(st.s, st.edits); for (const r of document.querySelectorAll('[data-s]')) r.value = st.s[r.dataset.s];
+  $('undo').disabled = !st.past.length;
+  $('edits').replaceChildren(...st.edits.map((e, i) => {
+    const b = document.createElement('button'); b.className = 'chip mine';
+    b.textContent = (e.kind === 'spot' ? `${stamp(e.t)} placed by hand` : `${stamp(e.a)} to ${stamp(e.b)} ${e.kind === 'hold' ? 'held still' : e.by > 1 ? 'closer' : 'wider'}`) + ' ✕'; b.setAttribute('aria-label', 'Remove change: ' + b.textContent.slice(0, -2));
+    b.onclick = () => change(() => st.edits.splice(i, 1)); return b;
+  }));
+  const min = Math.min(...Array.from({ length: 60 }, (_, i) => viewAt(st.plan, .6 + i / 60 * (st.clip.dur - .6)).w)) * st.clip.W;
+  $('sharp').textContent = min >= 1075 ? 'Full sharpness the whole way through.' : min > 800 ? 'Slightly soft at the closest moments. Filming in 4K fixes that.' : 'Soft at the closest moments. Zoom out a little, or film in 4K.';
+}
+function change(fn) { st.past.push(JSON.stringify([st.s, st.edits])); if (st.past.length > 80) st.past.shift(); fn(); replan(); remember(); }
+const say = t => { $('reply').textContent = t; };
+$('undo').onclick = () => { const p = st.past.pop(); if (!p) return; [st.s, st.edits] = JSON.parse(p); replan(); remember(); say('Undone.'); };
+$('editBack').onclick = () => openPick();
+$('play').onclick = () => video.paused ? video.play().catch(() => {}) : video.pause();
+for (const r of document.querySelectorAll('[data-s]')) {
+  let was = null; r.oninput = () => { was ??= JSON.stringify([st.s, st.edits]); st.s = { ...st.s, [r.dataset.s]: +r.value }; replan(); };
+  r.onchange = () => { if (was) { st.past.push(was); was = null; replan(); remember(); } };
+}
+$('ask').onsubmit = e => {
+  e.preventDefault(); const text = $('words').value.trim(); if (!text) return;
+  if (/^undo\b/i.test(text)) { $('undo').click(); $('words').value = ''; return; }
+  const r = understand(text, { s: st.s, dur: st.clip.dur, now: video.currentTime });
+  if (r.did.length) { change(() => { st.s = r.s; st.edits.push(...r.edits); }); $('words').value = ''; $('words').blur(); if (r.edits[0]) video.currentTime = Math.max(0, r.edits[0].a - 1); }
+  say((r.did.length ? r.did.join('. ') + '.' : '') + (r.missed.length ? ` Didn’t understand “${r.missed.join(', ')}”. Try “less zoom”, “calmer”, or “hold still from 5 to 8”.` : ''));
+};
+$('hold').onclick = () => {
+  const t = video.currentTime, b = $('hold');
+  if (st.holdFrom === null) { st.holdFrom = t; b.textContent = 'Hold until here'; b.classList.add('live'); say(`Holding from ${stamp(t)}. Move to where the camera should start moving again, then tap “Hold until here”.`); return; }
+  const a = Math.min(st.holdFrom, t), z = Math.max(st.holdFrom, t); st.holdFrom = null; b.textContent = 'Hold still from here'; b.classList.remove('live');
+  if (z - a < .1) { say('Nothing held. Start and end were the same moment.'); return; }
+  change(() => st.edits.push({ kind: 'hold', a, b: z })); say(`Camera holds still from ${stamp(a)} to ${stamp(z)}.`);
+};
+$('fix').onclick = () => { video.pause(); openMark(Math.min(video.currentTime, st.clip.dur - .05), true).catch(fail); };
+$('guides').onclick = () => { const on = $('guide').hidden; $('guide').hidden = !on; $('guides').setAttribute('aria-pressed', on); };
+
+// drag the picture to move the camera, pinch or scroll to zoom
+const touch = new Map(), pic = $('pic'); pic.width = 720; pic.height = 1280;
+function grab() {
+  if (st.drag) return; video.pause(); const t = video.currentTime, p = pose(st.plan.keys, t), one = { ...st.plan, keys: [{ ...p }], hits: [] }, v = viewAt(one, t);
+  one.keys[0].x = v.x + st.s.tx * v.w; one.keys[0].y = v.y + st.s.ty * v.h; st.drag = { t, plan: one, moved: false };
+}
+function nudge(dx, dy, zoom) {
+  const d = st.drag, k = d.plan.keys[0], v = viewAt(d.plan, d.t), lim = (a, lo, hi) => Math.max(lo, Math.min(hi, a)); d.moved = true;
+  k.z = lim(k.z * zoom, 1, st.plan.cap * 1.2); const w = st.plan.shape.w / k.z, h = st.plan.shape.h / k.z;
+  k.x = lim(k.x - dx * v.w, st.s.tx * w, 1 - (1 - st.s.tx) * w); k.y = lim(k.y - dy * v.h, st.s.ty * h, 1 - (1 - st.s.ty) * h);
+}
+function drop() {
+  const d = st.drag; st.drag = null; if (!d?.moved) return; const k = d.plan.keys[0];
+  change(() => { st.edits = st.edits.filter(e => e.kind !== 'spot' || Math.abs(e.t - d.t) > .04); st.edits.push({ kind: 'spot', t: d.t, x: k.x, y: k.y, z: k.z }); }); say(`Camera placed at ${stamp(d.t)}. It eases in and out on its own.`);
+}
+pic.onpointerdown = e => { pic.setPointerCapture(e.pointerId); touch.set(e.pointerId, [e.clientX, e.clientY]); grab(); };
+pic.onpointermove = e => {
+  const was = touch.get(e.pointerId); if (!was || !st.drag) return; const now = [e.clientX, e.clientY], b = pic.getBoundingClientRect(), n = touch.size;
+  const other = [...touch].find(([i]) => i !== e.pointerId)?.[1], zoom = other ? Math.hypot(now[0] - other[0], now[1] - other[1]) / Math.max(20, Math.hypot(was[0] - other[0], was[1] - other[1])) : 1;
+  if (!st.drag.moved && !other && Math.hypot(now[0] - was[0], now[1] - was[1]) < 4) return;
+  nudge((now[0] - was[0]) / b.width / n, (now[1] - was[1]) / b.height / n, zoom); touch.set(e.pointerId, now);
+};
+pic.onpointerup = pic.onpointercancel = e => { touch.delete(e.pointerId); if (!touch.size) drop(); };
+let wheel; pic.addEventListener('wheel', e => { e.preventDefault(); grab(); nudge(0, 0, Math.exp(-e.deltaY / 600)); clearTimeout(wheel); wheel = setTimeout(drop, 350); }, { passive: false });
+
+// ---- timeline
+const line = $('line'); function sizeLine() { const r = window.devicePixelRatio || 1; line.width = line.clientWidth * r; line.height = line.clientHeight * r; } addEventListener('resize', sizeLine);
+let target = null; function seek(t) { target = t; if (!video.seeking) { video.currentTime = t; target = null; } } video.addEventListener('seeked', () => { if (target !== null) seek(target); });
+line.onpointerdown = line.onpointermove = e => { if (e.type === 'pointerdown') { line.setPointerCapture(e.pointerId); video.pause(); } else if (!e.buttons) return; const b = line.getBoundingClientRect(); seek(Math.max(0, Math.min(st.clip.dur - .04, (e.clientX - b.left) / b.width * st.clip.dur))); };
+function drawLine(t) {
+  const g = line.getContext('2d'), w = line.width, h = line.height, r = window.devicePixelRatio || 1, X = q => q / st.clip.dur * w; g.clearRect(0, 0, w, h); g.fillStyle = '#1d2128'; g.beginPath(); g.roundRect(0, 0, w, h, 8 * r); g.fill();
+  g.fillStyle = '#e3b04b33'; for (const e of st.edits) if (e.kind !== 'spot') g.fillRect(X(e.a), 0, X(e.b - e.a), h);
+  if (st.holdFrom !== null) g.fillRect(Math.min(X(st.holdFrom), X(t)), 0, Math.abs(X(t) - X(st.holdFrom)), h);
+  g.fillStyle = '#f2806f'; for (let i = 1; i < st.raw.length; i++) if (!st.raw[i].ok) g.fillRect(X(st.raw[i - 1].t), h - 4 * r, Math.max(1, X(st.raw[i].t - st.raw[i - 1].t) + 1), 4 * r);
+  g.fillStyle = '#565f6d'; for (const b of st.plan.hits) g.fillRect(X(b.t), h * .78, 1.5 * r, h * .12);
+  const ks = st.plan.keys, lo = Math.min(...ks.map(k => k.x)), hi = Math.max(...ks.map(k => k.x)), Y = x => h * (.62 - .44 * (x - lo) / Math.max(.02, hi - lo));
+  g.strokeStyle = '#a5acb8'; g.lineWidth = 1.5 * r; g.beginPath(); for (let x = 0; x <= w; x += 2 * r) g.lineTo(x, Y(pose(ks, x / w * st.clip.dur).x)); g.stroke();
+  for (const k of ks) if (k.own) { g.fillStyle = '#e3b04b'; g.beginPath(); g.arc(X(k.t), Y(k.x), 4 * r, 0, 7); g.fill(); }
+  g.fillStyle = '#fff'; g.fillRect(X(t) - r, 0, 2 * r, h);
+}
+
+// ---- draw
+function paint(c, p, t) { const v = viewAt(p, t), W = video.videoWidth, H = video.videoHeight; c.getContext('2d').drawImage(video, v.x * W, v.y * H, v.w * W, v.h * H, 0, 0, c.width, c.height); }
+let shown = null; if (video.requestVideoFrameCallback) { const tick = (_, m) => { shown = m.mediaTime; video.requestVideoFrameCallback(tick); }; video.requestVideoFrameCallback(tick); }
+function loop() {
+  requestAnimationFrame(loop); if (!st.clip || video.readyState < 2) return; const t = video.paused || shown === null || Math.abs(shown - video.currentTime) > .3 ? video.currentTime : shown;
+  if (st.screen === 'pick') for (const o of st.options) o.canvas && paint(o.canvas, o.plan, t);
+  if (st.screen === 'edit') { paint(pic, st.drag ? st.drag.plan : st.plan, t); drawLine(t); $('clock').value = stamp(Math.floor(t)); $('play').textContent = video.paused ? 'Play' : 'Pause'; }
+}
+requestAnimationFrame(loop);
+
+// ---- save
+$('save').onclick = async () => {
+  video.pause(); let lock = null, stopped = false; $('workTitle').textContent = 'Making your video'; $('workStop').hidden = false; $('bar').value = 0; show('work');
+  const c = $('workPic'), still = await st.clip.still(1).catch(() => null); c.width = 360; c.height = 640; if (still) { const v = viewAt(st.plan, 1); c.getContext('2d').drawImage(still, v.x * still.width, v.y * still.height, v.w * still.width, v.h * still.height, 0, 0, 360, 640); }
+  $('workStop').onclick = () => { stopped = true; st.clip.job?.cancel(); };
+  try {
+    lock = await navigator.wakeLock?.request('screen').catch(() => null);
+    const blob = await st.clip.save(st.plan, k => { $('bar').value = k; }); ready = new File([blob], `rat-cam-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}.mp4`, { type: 'video/mp4' });
+    app.file = ready; const can = !!navigator.canShare?.({ files: [ready] }); $('share').hidden = !can; $('done').querySelector('p').hidden = !can;
+    if ($('download').href) URL.revokeObjectURL($('download').href); $('download').href = URL.createObjectURL(ready); $('download').download = ready.name; show('edit'); $('done').showModal();
+  } catch (e) { show('edit'); if (!stopped) console.error(e); say(stopped ? 'Stopped. Nothing was saved.' : `The video was not saved. ${e.message || ''}`); } finally { lock?.release?.().catch(() => {}); }
+};
+$('share').onclick = () => navigator.share({ files: [ready] }).catch(e => { if (e.name !== 'AbortError') { $('done').close(); say('Sharing did not open. Use “Save as a file” instead.'); } });
+
+// ---- notes about the app
+const listNotes = () => $('noteList').replaceChildren(...store.get('notes', []).map(n => Object.assign(document.createElement('li'), { textContent: n })));
+$('ideas').onclick = () => { listNotes(); $('noteSay').textContent = 'You choose who gets them, by text or email.'; $('notes').showModal(); };
+$('sendNotes').onclick = async () => {
+  const n = $('note').value.trim(), all = store.get('notes', []); if (n) { all.push(n); store.set('notes', all); $('note').value = ''; listNotes(); } if (!all.length) return;
+  const text = 'Rat Cam notes:\n' + all.map(x => '- ' + x).join('\n');
+  try { if (navigator.share) { await navigator.share({ text }); $('noteSay').textContent = 'Sent.'; } else { await navigator.clipboard.writeText(text); $('noteSay').textContent = 'Copied. Paste them into a message.'; } store.set('notes', []); listNotes(); } catch { $('noteSay').textContent = 'Not sent. Your notes are kept here.'; }
+};
