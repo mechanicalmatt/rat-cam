@@ -1,10 +1,12 @@
 import { Clip, mend } from './media.js';
-import { makePlan, versions, viewAt, pose, headAt } from './camera.js';
+import { makePlan, versions, viewAt, at, frame, render, headAt, shotAt, cutNear, STEP } from './camera.js';
+import { curve } from './curve.js';
+import * as trail from './trail.js';
 import { understand, stamp } from './words.js';
 import { Drift, measure, blend, toSettings } from './style.js';
 
 const $ = id => document.getElementById(id), video = $('video');
-const st = { clip: null, marks: [], raw: [], track: [], song: null, options: [], s: null, edits: [], plan: null, past: [], screen: 'start', holdFrom: null, drag: null };
+const st = { clip: null, marks: [], raw: [], track: [], song: null, options: [], s: null, edits: [], plan: null, past: [], screen: 'start', holdFrom: null, drag: null, live: null, aim: false };
 let teach = null, ring = null, markAt = 0, markPic = null, fixing = false, url = null, ready = null;
 export const app = { st, load, video, learn }; // used by the test page
 
@@ -126,20 +128,21 @@ $('pickSound').onclick = () => { video.muted = !video.muted; $('pickSound').text
 $('pickBack').onclick = () => { video.pause(); show('start'); };
 
 // ---- edit
-function openEditor(s, edits) { Object.assign(st, { s: { ...s }, edits: [...edits], past: [], holdFrom: null }); video.muted = false; replan(); remember(); show('edit'); sizeLine(); if (!video.paused) video.play().catch(() => {}); }
+function openEditor(s, edits) { Object.assign(st, { s: { ...s }, edits: [...edits], past: [], holdFrom: null }); video.muted = false; aiming(false); replan(); remember(); show('edit'); sizeLine(); say('Swipe across the gold line to draw the zoom. Pull it up for closer, down for wider.'); if (!video.paused) video.play().catch(() => {}); }
 function replan() {
-  st.plan = plan(st.s, st.edits); for (const r of document.querySelectorAll('[data-s]')) r.value = st.s[r.dataset.s];
+  st.plan = plan(st.s, st.edits); for (const r of document.querySelectorAll('[data-s]')) r.value = st.s[r.dataset.s] ?? 0;
   $('undo').disabled = !st.past.length;
   $('edits').replaceChildren(...st.edits.map((e, i) => {
     const b = document.createElement('button'); b.className = 'chip mine';
-    b.textContent = (e.kind === 'spot' ? `${stamp(e.t)} placed by hand` : `${stamp(e.a)} to ${stamp(e.b)} ${e.kind === 'hold' ? 'held still' : e.by > 1 ? 'closer' : 'wider'}`) + ' ✕'; b.setAttribute('aria-label', 'Remove change: ' + b.textContent.slice(0, -2));
+    b.textContent = NAMES[e.kind](e) + ' ✕'; b.setAttribute('aria-label', 'Remove change: ' + b.textContent.slice(0, -2));
     b.onclick = () => change(() => st.edits.splice(i, 1)); return b;
   }));
-  const min = Math.min(...Array.from({ length: 60 }, (_, i) => viewAt(st.plan, .6 + i / 60 * (st.clip.dur - .6)).w)) * st.clip.W;
+  const min = st.plan.shape.w / Math.max(...st.plan.Z) * st.clip.W;
   $('sharp').textContent = min >= 1075 ? 'Full sharpness the whole way through.' : min > 800 ? 'Slightly soft at the closest moments. Filming in 4K fixes that.' : 'Soft at the closest moments. Zoom out a little, or film in 4K.';
 }
+const NAMES = { spot: e => `${stamp(e.t)} camera placed`, hold: e => `${stamp(e.a)} to ${stamp(e.b)} held still`, zoom: e => `${stamp(e.a)} to ${stamp(e.b)} ${e.by > 1 ? 'closer' : 'wider'}`, line: () => 'Zoom drawn by hand', cut: e => `${stamp(e.t)} cut added`, closeup: e => `${stamp(e.a)} close-up`, join: e => `${stamp(e.t)} cut removed`, shift: e => `Cut moved to ${stamp(e.to)}` };
 function change(fn) { st.past.push(JSON.stringify([st.s, st.edits])); if (st.past.length > 80) st.past.shift(); fn(); replan(); remember(); }
-const say = t => { $('reply').textContent = t; };
+const say = t => { $('reply').textContent = t; trail.result(t); };
 $('undo').onclick = () => { const p = st.past.pop(); if (!p) return; [st.s, st.edits] = JSON.parse(p); replan(); remember(); say('Undone.'); };
 $('editBack').onclick = () => openPick();
 $('play').onclick = () => video.paused ? video.play().catch(() => {}) : video.pause();
@@ -167,19 +170,19 @@ $('guides').onclick = () => { const on = $('guide').hidden; $('guide').hidden = 
 // drag the picture to move the camera, pinch or scroll to zoom
 const touch = new Map(), pic = $('pic'); pic.width = 720; pic.height = 1280;
 function grab() {
-  if (st.drag) return; video.pause(); const t = video.currentTime, p = pose(st.plan.keys, t), one = { ...st.plan, keys: [{ ...p }], hits: [] }, v = viewAt(one, t);
-  one.keys[0].x = v.x + st.s.tx * v.w; one.keys[0].y = v.y + st.s.ty * v.h; st.drag = { t, plan: one, moved: false };
+  if (st.drag) return; video.pause(); const t = video.currentTime, p = at(st.plan, t), v = frame(st.plan, p);
+  st.drag = { t, moved: false, p: { ...p, x: v.x + st.s.tx * v.w, y: v.y + st.s.ty * v.h } };
 }
 function nudge(dx, dy, zoom) {
-  const d = st.drag, k = d.plan.keys[0], v = viewAt(d.plan, d.t), lim = (a, lo, hi) => Math.max(lo, Math.min(hi, a)); d.moved = true;
-  k.z = lim(k.z * zoom, 1, st.plan.cap * 1.2); const w = st.plan.shape.w / k.z, h = st.plan.shape.h / k.z;
+  const d = st.drag, k = d.p, v = frame(st.plan, k), lim = (a, lo, hi) => Math.max(lo, Math.min(hi, a)); d.moved = true;
+  k.z = lim(k.z * zoom, 1, 8); const w = st.plan.shape.w / k.z, h = st.plan.shape.h / k.z;
   k.x = lim(k.x - dx * v.w, st.s.tx * w, 1 - (1 - st.s.tx) * w); k.y = lim(k.y - dy * v.h, st.s.ty * h, 1 - (1 - st.s.ty) * h);
 }
 function drop() {
-  const d = st.drag; st.drag = null; if (!d?.moved) return; const k = d.plan.keys[0];
-  change(() => { st.edits = st.edits.filter(e => e.kind !== 'spot' || Math.abs(e.t - d.t) > .04); st.edits.push({ kind: 'spot', t: d.t, x: k.x, y: k.y, z: k.z }); }); say(`Camera placed at ${stamp(d.t)}. It eases in and out on its own.`);
+  const d = st.drag; st.drag = null; if (!d?.moved) return; const k = d.p, whole = shotAt(st.plan, d.t).whole;
+  change(() => { st.edits = st.edits.filter(e => e.kind !== 'spot' || Math.abs(e.t - d.t) > .04); st.edits.push({ kind: 'spot', t: d.t, x: k.x, y: k.y, z: k.z }); }); say(whole ? 'This whole shot now looks there.' : `Camera placed at ${stamp(d.t)}. It eases in and out on its own.`);
 }
-pic.onpointerdown = e => { pic.setPointerCapture(e.pointerId); touch.set(e.pointerId, [e.clientX, e.clientY]); grab(); };
+pic.onpointerdown = e => { if (st.aim) { closeUp(e); return; } pic.setPointerCapture(e.pointerId); touch.set(e.pointerId, [e.clientX, e.clientY]); grab(); };
 pic.onpointermove = e => {
   const was = touch.get(e.pointerId); if (!was || !st.drag) return; const now = [e.clientX, e.clientY], b = pic.getBoundingClientRect(), n = touch.size;
   const other = [...touch].find(([i]) => i !== e.pointerId)?.[1], zoom = other ? Math.hypot(now[0] - other[0], now[1] - other[1]) / Math.max(20, Math.hypot(was[0] - other[0], was[1] - other[1])) : 1;
@@ -195,46 +198,66 @@ let target = null; function seek(t) { target = t; if (!video.seeking) { video.cu
 line.onpointerdown = line.onpointermove = e => { if (e.type === 'pointerdown') { line.setPointerCapture(e.pointerId); video.pause(); } else if (!e.buttons) return; const b = line.getBoundingClientRect(); seek(Math.max(0, Math.min(st.clip.dur - .04, (e.clientX - b.left) / b.width * st.clip.dur))); };
 function drawLine(t) {
   const g = line.getContext('2d'), w = line.width, h = line.height, r = window.devicePixelRatio || 1, X = q => q / st.clip.dur * w; g.clearRect(0, 0, w, h); g.fillStyle = '#1d2128'; g.beginPath(); g.roundRect(0, 0, w, h, 8 * r); g.fill();
-  g.fillStyle = '#e3b04b33'; for (const e of st.edits) if (e.kind !== 'spot') g.fillRect(X(e.a), 0, X(e.b - e.a), h);
+  g.fillStyle = '#e3b04b33'; for (const e of st.edits) if (e.b) g.fillRect(X(e.a), 0, X(e.b - e.a), h);
   if (st.holdFrom !== null) g.fillRect(Math.min(X(st.holdFrom), X(t)), 0, Math.abs(X(t) - X(st.holdFrom)), h);
   g.fillStyle = '#f2806f'; for (let i = 1; i < st.raw.length; i++) if (!st.raw[i].ok) g.fillRect(X(st.raw[i - 1].t), h - 4 * r, Math.max(1, X(st.raw[i].t - st.raw[i - 1].t) + 1), 4 * r);
-  g.fillStyle = '#565f6d'; for (const b of st.plan.hits) g.fillRect(X(b.t), h * .78, 1.5 * r, h * .12);
-  const ks = st.plan.keys, lo = Math.min(...ks.map(k => k.x)), hi = Math.max(...ks.map(k => k.x)), Y = x => h * (.62 - .44 * (x - lo) / Math.max(.02, hi - lo));
-  g.strokeStyle = '#a5acb8'; g.lineWidth = 1.5 * r; g.beginPath(); for (let x = 0; x <= w; x += 2 * r) g.lineTo(x, Y(pose(ks, x / w * st.clip.dur).x)); g.stroke();
-  for (const k of ks) if (k.own) { g.fillStyle = '#e3b04b'; g.beginPath(); g.arc(X(k.t), Y(k.x), 4 * r, 0, 7); g.fill(); }
-  g.fillStyle = '#fff'; g.fillRect(X(t) - r, 0, 2 * r, h);
+  g.fillStyle = '#343b46'; g.fillRect(0, h / 2 - r, w, 2 * r); g.fillStyle = '#a5acb8'; g.fillRect(0, h / 2 - r, X(t), 2 * r);
+  g.fillStyle = '#fff'; g.beginPath(); g.arc(Math.max(7 * r, Math.min(w - 7 * r, X(t))), h / 2, 7 * r, 0, 7); g.fill();
+}
+
+// ---- the zoom line
+const undoable = () => { const e = st.edits.filter(q => q.kind === 'line'); st.edits = st.edits.filter(q => q.kind !== 'line'); return e[0]; };
+const drawCurve = curve($('curve'), {
+  plan: () => st.plan, dur: () => st.clip.dur, time: () => video.currentTime, beats: () => st.song?.beats || [], pause: () => video.pause(), seek: t => seek(Math.min(t, st.clip.dur - .04)), show: Z => { st.live = Z; },
+  drawn: (Z, hit) => { change(() => { const old = undoable(); st.edits.push({ kind: 'line', z: Array.from(Z, (z, i) => hit[i] || old?.z[i] ? +z.toFixed(3) : 0) }); }); st.live = null; trail.add('Drew on the zoom line'); say('Zoom changed. Tap Undo to go back.'); },
+  moved: (from, to) => { change(() => { const e = st.edits.findLast(q => q.kind === 'shift' && Math.abs(q.to - from) < .02), last = e && st.edits.at(-1) === e; if (last) e.to = to; else st.edits.push({ kind: 'shift', from, to }); }); trail.add('Moved a cut'); say(`Cut moved to ${stamp(to)}.`); },
+  tapped: (t, onCut) => { seek(Math.min(t + (onCut ? .01 : 0), st.clip.dur - .04)); if (onCut) say('Slide this knob to move the cut, or tap “Remove cut”.'); },
+});
+$('cut').onclick = () => {
+  video.pause(); const t = video.currentTime, m = cutNear(st.plan, t); if (m) { change(() => st.edits.push({ kind: 'join', t: m.i * STEP })); say('Cut removed. The camera now glides through.'); return; }
+  const n = st.plan.marks.length, was = st.edits.length; change(() => st.edits.push({ kind: 'cut', t })); if (st.plan.marks.length === n) { st.edits.length = was; st.past.pop(); replan(); remember(); say('Too close to the start, the end or another cut. Move along a little.'); return; } into(t); say('Cut added. Pull the line after it up or down to set how close it jumps.');
+};
+const into = t => seek(Math.min((Math.round(t / STEP) + .5) * STEP, st.clip.dur - .04)); // just inside a new shot, so the picture shows it
+function aiming(on) { st.aim = on; $('close').classList.toggle('live', on); $('close').textContent = on ? 'Cancel' : 'Add a close-up'; pic.classList.toggle('aim', on); }
+$('close').onclick = () => { video.pause(); aiming(!st.aim); say(st.aim ? 'Now tap the thing to show up close, like a hat or the trumpet.' : 'No close-up added.'); };
+function closeUp(e) { // about a second, ending on a beat when there is one
+  const b = pic.getBoundingClientRect(), a = video.currentTime, v = viewAt(st.plan, a), c = Math.cos(-v.r), s = Math.sin(-v.r), u = (e.clientX - b.left) / b.width - .5, w = ((e.clientY - b.top) / b.height - .5) * 16 / 9; aiming(false);
+  if (st.clip.dur - a < .4) { say('Too close to the end for a close-up.'); return; }
+  const x = v.x + (.5 + u * c - w * s) * v.w, y = v.y + (.5 + (u * s + w * c) * 9 / 16) * v.h, z = Math.min(7, Math.max(2.4, v.z * 2)), beat = (st.song.beats || []).filter(q => q - a > .7 && q - a < 1.3).sort((p, q) => Math.abs(p - a - 1) - Math.abs(q - a - 1))[0], end = Math.min(st.clip.dur, beat ?? a + 1);
+  change(() => st.edits.push({ kind: 'closeup', a, b: end, x, y, z })); into(a); trail.add(`Added a close-up at ${stamp(a)}`); say('Close-up added. Slide its knobs to make it longer or shorter, or drag the picture to aim it.');
 }
 
 // ---- draw
-function paint(c, p, t) { const v = viewAt(p, t), W = video.videoWidth, H = video.videoHeight; c.getContext('2d').drawImage(video, v.x * W, v.y * H, v.w * W, v.h * H, 0, 0, c.width, c.height); }
+function paint(c, v) { const g = c.getContext('2d'); render(g, v, video.videoWidth, video.videoHeight, c.width, c.height, (...a) => g.drawImage(video, ...a)); }
 let shown = null; if (video.requestVideoFrameCallback) { const tick = (_, m) => { shown = m.mediaTime; video.requestVideoFrameCallback(tick); }; video.requestVideoFrameCallback(tick); }
 function loop() {
-  requestAnimationFrame(loop); if (!st.clip || video.readyState < 2) return; const t = video.paused || shown === null || Math.abs(shown - video.currentTime) > .3 ? video.currentTime : shown;
-  if (st.screen === 'pick') for (const o of st.options) o.canvas && paint(o.canvas, o.plan, t);
-  if (st.screen === 'edit') { paint(pic, st.drag ? st.drag.plan : st.plan, t); drawLine(t); $('clock').value = stamp(Math.floor(t)); $('play').textContent = video.paused ? 'Play' : 'Pause'; }
+  requestAnimationFrame(loop); if (!st.clip || video.readyState < 2) return; const t = video.paused && target !== null ? target : video.paused || shown === null || Math.abs(shown - video.currentTime) > .3 ? video.currentTime : shown;
+  if (st.screen === 'pick') for (const o of st.options) o.canvas && paint(o.canvas, viewAt(o.plan, t));
+  if (st.screen === 'edit') { paint(pic, st.drag ? frame(st.plan, st.drag.p) : viewAt(st.live ? { ...st.plan, Z: st.live } : st.plan, t)); drawLine(t); drawCurve(st.plan, t, st.live); const near = !!cutNear(st.plan, t); if (near !== st.near) { st.near = near; $('cut').textContent = near ? 'Remove cut' : 'Cut here'; } $('clock').value = stamp(Math.floor(t)); $('play').textContent = video.paused ? 'Play' : 'Pause'; }
 }
 requestAnimationFrame(loop);
 
 // ---- save
 $('save').onclick = async () => {
   video.pause(); let lock = null, stopped = false; $('workTitle').textContent = 'Making your video'; $('workStop').hidden = false; $('bar').value = 0; show('work');
-  const c = $('workPic'), still = await st.clip.still(1).catch(() => null); c.width = 360; c.height = 640; if (still) { const v = viewAt(st.plan, 1); c.getContext('2d').drawImage(still, v.x * still.width, v.y * still.height, v.w * still.width, v.h * still.height, 0, 0, 360, 640); }
+  const c = $('workPic'), still = await st.clip.still(1).catch(() => null); c.width = 360; c.height = 640; if (still) { const g = c.getContext('2d'); render(g, viewAt(st.plan, 1), still.width, still.height, 360, 640, (...a) => g.drawImage(still, ...a)); }
   $('workStop').onclick = () => { stopped = true; st.clip.job?.cancel(); };
   try {
     lock = await navigator.wakeLock?.request('screen').catch(() => null);
     const blob = await st.clip.save(st.plan, k => { $('bar').value = k; }); ready = new File([blob], `rat-cam-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}.mp4`, { type: 'video/mp4' });
-    app.file = ready; const can = !!navigator.canShare?.({ files: [ready] }); $('share').hidden = !can; $('done').querySelector('p').hidden = !can;
+    app.file = ready;  const can = !!navigator.canShare?.({ files: [ready] }); $('share').hidden = !can; $('done').querySelector('p').hidden = !can;
     if ($('download').href) URL.revokeObjectURL($('download').href); $('download').href = URL.createObjectURL(ready); $('download').download = ready.name; show('edit'); $('done').showModal();
   } catch (e) { show('edit'); if (!stopped) console.error(e); say(stopped ? 'Stopped. Nothing was saved.' : `The video was not saved. ${e.message || ''}`); } finally { lock?.release?.().catch(() => {}); }
 };
 $('share').onclick = () => navigator.share({ files: [ready] }).catch(e => { if (e.name !== 'AbortError') { $('done').close(); say('Sharing did not open. Use “Save as a file” instead.'); } });
 
-// ---- notes about the app
-const listNotes = () => $('noteList').replaceChildren(...store.get('notes', []).map(n => Object.assign(document.createElement('li'), { textContent: n })));
-$('ideas').onclick = () => { listNotes(); $('noteSay').textContent = 'You choose who gets them, by text or email.'; $('notes').showModal(); };
+// ---- notes about the app, each with the last 12 steps
+const SCREENS = { start: 'the first screen', mark: 'Tap the head', work: 'the waiting screen', pick: 'Pick your favorite', edit: 'the editing screen' }, listNotes = () => $('noteList').replaceChildren(...store.get('notes', []).map(n => Object.assign(document.createElement('li'), { textContent: n.text || n }))); let before = [];
+$('ideas').onclick = $('ideas2').onclick = () => { before = trail.steps(); $('steps').replaceChildren(...before.map(s => Object.assign(document.createElement('li'), { textContent: trail.line(s) }))); listNotes(); $('noteSay').textContent = 'You choose who gets it, by text or email.'; $('notes').showModal(); };
 $('sendNotes').onclick = async () => {
-  const n = $('note').value.trim(), all = store.get('notes', []); if (n) { all.push(n); store.set('notes', all); $('note').value = ''; listNotes(); } if (!all.length) return;
-  const text = 'Rat Cam notes:\n' + all.map(x => '- ' + x).join('\n');
-  try { if (navigator.share) { await navigator.share({ text }); $('noteSay').textContent = 'Sent.'; } else { await navigator.clipboard.writeText(text); $('noteSay').textContent = 'Copied. Paste them into a message.'; } store.set('notes', []); listNotes(); } catch { $('noteSay').textContent = 'Not sent. Your notes are kept here.'; }
+  const n = $('note').value.trim(), all = store.get('notes', []); if (n) { all.push({ text: n, at: new Date().toISOString(), screen: SCREENS[st.screen], steps: $('withSteps').checked ? before : [], phone: `Screen ${innerWidth} by ${innerHeight}` }); store.set('notes', all); $('note').value = ''; listNotes(); } if (!all.length) { $('noteSay').textContent = 'Write something first.'; return; }
+  const text = trail.message(all);
+  try { if (navigator.share) { await navigator.share({ text }); $('noteSay').textContent = 'Sent.'; } else { await navigator.clipboard.writeText(text); $('noteSay').textContent = 'Copied. Paste it into a message.'; } store.set('notes', []); listNotes(); } catch { $('noteSay').textContent = 'Not sent. Your note is kept here.'; }
 };
+trail.watch(() => SCREENS[st.screen]); trail.add('Opened the app');
 listExamples();

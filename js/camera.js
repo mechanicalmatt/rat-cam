@@ -1,7 +1,8 @@
 // Turns the rat's path into camera moves: a short list of eased keyframes, the way a person would set them.
 // Places are fractions of the source picture. A keyframe's x, y is the spot that lands on the rat's place on screen.
 export const SAFE = { left: .08, right: .80, top: .31, bottom: .70 }; // clear of the big caption, the icons and the username
-export const DEFAULTS = { move: .5, zoom: .5, beat: .3, open: .5, tx: .54, ty: .43 };
+export const DEFAULTS = { move: .5, zoom: .5, beat: .3, open: .5, cuts: 0, rock: 0, tx: .54, ty: .43 };
+export const STEP = 1 / 30, CLOSEST = 8, SHORT = 2.5, TILT = 12 * Math.PI / 180; // a shot under SHORT seconds is placed as a whole
 export const OPEN_TIME = .5; // seconds, unless the examples say otherwise
 const lerp = (a, b, k) => a + (b - a) * k;
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -40,19 +41,37 @@ function curve(keys, t, f) {
 }
 export const pose = (keys, t) => ({ t, x: curve(keys, t, 'x'), y: curve(keys, t, 'y'), z: curve(keys, t, 'z') });
 
-// the part of the source picture to show at time t
-export function viewAt(plan, t) {
-  const p = pose(plan.keys, t), { s, shape: f } = plan; let z = p.z;
-  const o = s.openTime || OPEN_TIME; if (t < o) z *= 1 - .3 * s.open * (1 - ease(t / o));
+// the keyframes' own camera, before cuts and edits
+function keyed(plan, t) {
+  const p = pose(plan.keys, t), { s } = plan; let z = p.z;
+  const o = s.openTime || OPEN_TIME; if (t < o && !s.cuts) z *= 1 - .3 * s.open * (1 - ease(t / o));
   for (const h of plan.hits) { const d = t - h.t; if (d > -.07 && d < .45) z *= 1 + h.v * (d < 0 ? ease(1 + d / .07) : (1 - d / .45) ** 2); }
-  z = clamp(z, 1, plan.cap * 1.2);
-  const w = f.w / z, h = f.h / z;
-  return { x: clamp(p.x - s.tx * w, 0, 1 - w), y: clamp(p.y - s.ty * h, 0, 1 - h), w, h, z };
+  return { x: p.x, y: p.y, z: clamp(z, 1, plan.cap * 1.2), r: 0 };
 }
-export function onScreen(plan, track, t) { const v = viewAt(plan, t), p = headAt(track, t); return { x: (p.x - v.x) / v.w, y: (p.y - v.y) / v.h, size: p.size / v.w, ok: p.ok }; }
+// Where the camera is at time t: the spot it aims at, its zoom, and its tilt. Never blends across a cut.
+export function at(plan, t) {
+  const u = clamp(t / STEP + 1e-6, 0, plan.n - 1), i = Math.min(plan.n - 1, Math.floor(u)), j = Math.min(plan.n - 1, i + 1), k = plan.marks.some(m => m.i === j) ? 0 : u - i, f = A => lerp(A[i], A[j], k);
+  return { x: f(plan.X), y: f(plan.Y), z: f(plan.Z), r: f(plan.R) };
+}
+// The part of the source picture that a camera shows. r is the tilt, held back when the picture has no room for it.
+export function frame(plan, p) {
+  const { s, shape: f } = plan, z = clamp(p.z, 1, CLOSEST), w = f.w / z, h = f.h / z, room = Math.max(0, Math.min((1 / w - 1) * 9 / 16, (1 / h - 1) * 16 / 9, .5)), most = Math.asin(room), r = clamp(p.r || 0, -most, most);
+  const c = Math.cos(r), q = Math.abs(Math.sin(r)), bw = Math.min(1, w * (c + q * 16 / 9)), bh = Math.min(1, h * (c + q * 9 / 16));
+  const cx = clamp(p.x - s.tx * w + w / 2, bw / 2, 1 - bw / 2), cy = clamp(p.y - s.ty * h + h / 2, bh / 2, 1 - bh / 2);
+  return { x: cx - w / 2, y: cy - h / 2, w, h, z, r, bw, bh };
+}
+export const viewAt = (plan, t) => frame(plan, at(plan, t));
+// Draws a view into a cw by ch picture. draw takes the nine numbers of drawImage after the image.
+export function render(g, v, W, H, cw, ch, draw) {
+  if (Math.abs(v.r) < 1e-4) { draw(v.x * W, v.y * H, v.w * W, v.h * H, 0, 0, cw, ch); return; }
+  const dw = v.bw / v.w * cw, dh = v.bh / v.h * ch; g.save(); g.translate(cw / 2, ch / 2); g.rotate(v.r);
+  draw(Math.max(0, v.x + v.w / 2 - v.bw / 2) * W, Math.max(0, v.y + v.h / 2 - v.bh / 2) * H, v.bw * W, v.bh * H, -dw / 2, -dh / 2, dw, dh); g.restore();
+}
+function seen(v, p) { const u = (p.x - v.x) / v.w - .5, q = ((p.y - v.y) / v.h - .5) * 16 / 9, c = Math.cos(v.r), n = Math.sin(v.r); return { x: .5 + u * c - q * n, y: .5 + (u * n + q * c) * 9 / 16 }; }
+export function onScreen(plan, track, t) { const v = viewAt(plan, t), p = headAt(track, t); return { ...seen(v, p), size: p.size / v.w, ok: p.ok }; }
 
 export function makePlan({ track, song, W, H, dur, s, edits = [] }) {
-  const f = shape(W, H), cap = zoomCap(W, H), dt = 1 / 30, n = Math.max(3, Math.ceil(dur / dt) + 1), m = s.move, m2 = Math.sqrt(m);
+  const f = shape(W, H), cap = zoomCap(W, H), dt = STEP, n = Math.max(3, Math.ceil(dur / dt) + 1), m = s.move, m2 = Math.sqrt(m);
   const raw = Array.from({ length: n }, (_, i) => headAt(track, i * dt)), X = raw.map(p => p.x), Y = raw.map(p => p.y);
   const sig = followTime(m) / dt, sx = smooth(X, sig), sy = smooth(Y, sig), slowX = smooth(X, 1.4 / dt), slowY = smooth(Y, 1.4 / dt), nx = smooth(X, .07 / dt), ny = smooth(Y, .07 / dt);
   // how much the rat is moving now, next to its own biggest moves
@@ -84,14 +103,14 @@ export function makePlan({ track, song, W, H, dur, s, edits = [] }) {
     const every = lerp(2.4, .85, s.beat), pool = song.beats.filter(t => t > .7).map(t => ({ t, v: song.hits.reduce((b, h) => Math.abs(h.t - t) < .08 ? Math.max(b, h.v) : b, 0) })).filter(b => b.v).sort((a, b) => b.v - a.v);
     for (const b of pool) if (hits.every(h => Math.abs(h.t - b.t) > every)) hits.push({ t: b.t, v: .15 * s.beat });
   }
-  const plan = { keys, hits, s, shape: f, cap };
+  const plan = { keys, hits, s, shape: f, cap, n, dur };
 
   // wherever the rat still drifts under a caption or the icons, pull the camera over
   for (let pass = 0; pass < 12; pass++) {
     let fixed = 0;
     for (let i = 2; i < n - 2; i++) {
       if (!raw[i].ok) continue;
-      const t = i * dt, v = viewAt(plan, t), px = (nx[i] - v.x) / v.w, py = (ny[i] - v.y) / v.h;
+      const t = i * dt, v = frame(plan, keyed(plan, t)), px = (nx[i] - v.x) / v.w, py = (ny[i] - v.y) / v.h;
       if (Math.max(SAFE.left - px, px - SAFE.right, SAFE.top - py, py - SAFE.bottom) <= 0) continue;
       const near = plan.keys.findIndex(k => Math.abs(k.t - t) < .14);
       if (near >= 0 && (plan.keys[near].fix || near === 0 || near === plan.keys.length - 1)) continue;
@@ -101,28 +120,80 @@ export function makePlan({ track, song, W, H, dur, s, edits = [] }) {
     }
     if (!fixed) break;
   }
-  for (const e of edits) applyEdit(plan, e, dur);
+  // from here on the camera is a list of samples, so cuts and hand-drawn zoom are simple to apply
+  for (const k of ['X', 'Y', 'Z', 'R']) plan[k] = new Float64Array(n);
+  for (let i = 0; i < n; i++) { const p = keyed(plan, i * dt); plan.X[i] = s.cuts ? sx[i] : p.x; plan.Y[i] = s.cuts ? sy[i] : p.y; plan.Z[i] = p.z; }
+  plan.marks = [{ i: 0, still: false }]; // where each shot starts
+  plan.pathX = Float64Array.from(plan.X); plan.pathY = Float64Array.from(plan.Y);
+  const sizes = raw.filter(p => p.ok).map(p => p.size).sort((a, b) => a - b), size = sizes[sizes.length >> 1] || .14;
+  const sway = s.cuts && dur >= 5 ? direct(plan, song, size) : [[1, dur]]; rock(plan, song, sway);
+  for (const e of edits) apply(plan, e);
   return plan;
 }
 
-function put(plan, list) { plan.keys = plan.keys.filter(k => !list.some(q => Math.abs(q.t - k.t) < .02)).concat(list).sort((a, b) => a.t - b.t); }
-function applyEdit(plan, e, dur) {
-  if (e.kind === 'spot') { // the camera was placed by hand at one moment; blend back over the next half second
-    const r = .5, sides = [0, e.t - r, e.t + r, dur].filter(t => t >= 0 && t <= dur && Math.abs(t - e.t) > .1).map(t => pose(plan.keys, t));
-    plan.keys = plan.keys.filter(k => Math.abs(k.t - e.t) > r || (k.own && Math.abs(k.t - e.t) > .04));
-    put(plan, sides.filter(q => !plan.keys.some(k => Math.abs(k.t - q.t) < .02)));
-    put(plan, [{ t: e.t, x: e.x, y: e.y, z: e.z, own: 1 }]);
-    plan.hits = plan.hits.filter(h => Math.abs(h.t - e.t) > .45);
+// A first draft with cuts, shaped like the performer's own edit (see EDIT-STUDY.md): push in, cut to the face, cut back
+// and pull out, sway, pull out again, and end on a quick closer shot. Cuts land on beats. Returns the stretches that sway.
+function direct(plan, song, size) {
+  const { s, n, dur, Z, shape: f } = plan, k = lerp(.78, 1.22, s.zoom), M = clamp(.24 * f.w / size * k, 1.12, 2.4), F = clamp(.5 * f.w / size * k, 1.7 * M, 4.5), end = dur - .7, count = Math.max(1, Math.round(end / lerp(16, 12, song.energy))), len = end / count, sway = [];
+  const beat = t => { let b = t, best = -9; for (const q of song.beats) { const d = Math.abs(q - t); if (d > .4) continue; const v = song.hits.reduce((m, h) => Math.abs(h.t - q) < .08 ? Math.max(m, h.v) : m, 0) * .15 - d * 3; if (v > best) { best = v; b = q; } } return b; };
+  const mark = (t, still) => { const i = clamp(Math.round(t / STEP), 1, n - 1); plan.marks.push({ i, still }); return i; };
+  const run = (from, to, pts) => { const keys = pts.map(([t, z]) => ({ t, z: Math.log(z) })); for (let i = from; i < to; i++) Z[i] = Math.exp(curve(keys, i * STEP, 'z')); };
+  let at0 = 0;
+  for (let c = 0; c < count; c++) {
+    const T = at0 * STEP, L = (c + 1) * len - T, short = L < 8, t1 = beat(T + L * (short ? .35 : .17)), t2 = beat(T + L * (short ? .62 : .31)), stop = c === count - 1 ? beat(end) : beat(T + L);
+    const b = mark(t1, false), d = mark(t2, false), g = mark(stop, c === count - 1);
+    if (c) run(at0, b, [[T, M], [t1, 1.16 * M]]); else run(0, b, [[0, lerp(M, 1, clamp(s.open * 1.4))], [.2, M], [t1, 1.16 * M]]);
+    run(b, d, [[t1, F], [t2, 1.15 * F]]);
+    if (short) run(d, g, [[t2, 1.6 * M], [stop, .9 * M]]);
+    else { const u = T + L * .47, w = T + L * .77; run(d, g, [[t2, 1.7 * M], [u, M], [(u + w) / 2, .97 * M], [w, 1.12 * M], [stop, .85 * M]]); sway.push([u, w]); }
+    at0 = g;
+  }
+  for (let i = at0; i < n; i++) Z[i] = 1.35 * M;
+  let x = 0, y = 0; for (let i = at0; i < n; i++) { x += plan.X[i] / (n - at0); y += plan.Y[i] / (n - at0); } plan.X.fill(x, at0); plan.Y.fill(y, at0);
+  for (let i = 0; i < n; i++) Z[i] = clamp(Z[i], 1, CLOSEST);
+  return sway;
+}
+// Rocks the picture from side to side, one full sway every two or four beats.
+function rock(plan, song, spans) {
+  if (!(plan.s.rock > .02)) return; const gap = song.silent || !song.bpm ? .47 : 60 / song.bpm, per = [2, 4].map(k => k * gap).sort((a, b) => Math.abs(a - 1.6) - Math.abs(b - 1.6))[0];
+  for (const [a, b] of spans) for (let i = Math.ceil(a / STEP); i < Math.min(plan.n, b / STEP); i++) { const t = i * STEP; plan.R[i] = plan.s.rock * TILT * ease(Math.min(1, (t - a) / .5)) * ease(Math.min(1, (b - t) / .5)) * Math.sin(2 * Math.PI * (t - a) / per); }
+}
+
+// ---- changes made by hand or by typing, applied in order
+const glide = k => { k = clamp(k); return k * k * (3 - 2 * k); };
+const index = (plan, t) => clamp(Math.round(t / STEP), 0, plan.n - 1);
+export function shotAt(plan, t) { const i = Math.min(plan.n - 1, Math.floor(t / STEP + 1e-6)), m = [...plan.marks].sort((a, b) => a.i - b.i), k = m.findLastIndex(q => q.i <= i), to = m[k + 1]?.i ?? plan.n; return { from: m[k].i, to, still: m[k].still, whole: m.length > 1 && (to - m[k].i) * STEP < SHORT }; }
+export const cutNear = (plan, t, within = .15) => plan.marks.filter(m => m.i && Math.abs(m.i * STEP - t) <= within).sort((a, b) => Math.abs(a.i * STEP - t) - Math.abs(b.i * STEP - t))[0];
+const ALL = ['X', 'Y', 'Z', 'R'];
+function addMark(plan, i, still) { const old = plan.marks.find(m => m.i === i); if (old) { if (i) old.still = still; } else plan.marks.push({ i, still }); plan.marks.sort((a, b) => a.i - b.i); }
+function apply(plan, e) {
+  const { X, Y, Z, R, n } = plan;
+  if (e.kind === 'spot') {
+    const i = index(plan, e.t), shot = shotAt(plan, i * STEP), dx = e.x - X[i], dy = e.y - Y[i], dz = Math.log(e.z / Z[i]);
+    if (shot.whole) { for (let j = shot.from; j < shot.to; j++) { X[j] = e.x; Y[j] = e.y; Z[j] = clamp(Z[j] * Math.exp(dz), 1, CLOSEST); } plan.marks.find(m => m.i === shot.from).still = true; return; }
+    const own = plan.own ||= [], reach = d => own.reduce((r, q) => Math.sign(q - i) === d ? Math.min(r, Math.abs(q - i)) : r, 15), L = reach(-1), G = reach(1); own.push(i); // blends back over half a second
+    for (let j = Math.max(shot.from, i - L); j < Math.min(shot.to, i + G + 1); j++) { const w = j === i ? 1 : glide(1 - Math.abs(j - i) / (j < i ? L : G)); X[j] += dx * w; Y[j] += dy * w; Z[j] = clamp(Z[j] * Math.exp(dz * w), 1, CLOSEST); }
   } else if (e.kind === 'hold') {
-    const a = clamp(e.a, 0, dur), b = clamp(e.b, 0, dur); if (b - a < .1) return;
-    const p = pose(plan.keys, a), later = b + .5 < dur ? [pose(plan.keys, b + .5)] : [];
-    plan.keys = plan.keys.filter(k => k.t < a - .02 || k.t > b + .5);
-    put(plan, [{ ...p, own: 1 }, { ...p, t: b, own: 1 }, ...later]);
-    plan.hits = plan.hits.filter(h => h.t < a - .45 || h.t > b + .07);
+    const a = index(plan, e.a), b = index(plan, e.b); if (b - a < 3) return; plan.marks = plan.marks.filter(m => m.i <= a || m.i > b);
+    const next = plan.marks.find(m => m.i > b)?.i ?? n; for (const k of ALL) { const A = plan[k], v = A[a]; for (let i = a; i <= b; i++) A[i] = v; for (let i = b + 1; i < Math.min(next, b + 16); i++) A[i] = lerp(v, A[i], glide((i - b) / 15)); }
   } else if (e.kind === 'zoom') {
-    const a = clamp(e.a, 0, dur), b = clamp(e.b, 0, dur), r = .35;
-    put(plan, [...new Set([a - r, a, b, b + r].map(t => clamp(t, 0, dur)))].map(t => pose(plan.keys, t)));
-    for (const k of plan.keys) if (k.t >= a && k.t <= b) k.z = clamp(k.z * e.by, 1, plan.cap * 1.2);
+    const a = e.a / STEP, b = e.b / STEP, r = .35 / STEP; for (let i = 0; i < n; i++) { const w = glide(1 - Math.max(a - i, i - b, 0) / r); if (w) Z[i] = clamp(Z[i] * e.by ** w, 1, CLOSEST); }
+  } else if (e.kind === 'line') { // zoom drawn by hand; 0 means untouched
+    for (let i = 0; i < Math.min(n, e.z.length); i++) if (e.z[i]) Z[i] = e.z[i];
+  } else if (e.kind === 'cut') {
+    const i = index(plan, e.t), shot = shotAt(plan, i * STEP); if (i < 3 || i > n - 4 || i - shot.from < 3 || shot.to - i < 3) return;
+    addMark(plan, i, shot.still); const by = Z[i] > 2.6 ? 1 / 1.4 : 1.4; for (let j = i; j < shot.to; j++) Z[j] = clamp(Z[j] * by, 1, CLOSEST);
+  } else if (e.kind === 'closeup') {
+    const a = index(plan, e.a), b = Math.min(n, Math.round(e.b / STEP)), after = shotAt(plan, Math.min(n - 1, b) * STEP).still; plan.marks = plan.marks.filter(m => m.i <= a || m.i >= b);
+    if (b < n) addMark(plan, b, after); if (a) addMark(plan, a, true); else plan.marks[0].still = true; for (let i = a; i < b; i++) { X[i] = e.x; Y[i] = e.y; Z[i] = clamp(e.z, 1, CLOSEST); R[i] = 0; }
+  } else if (e.kind === 'join') {
+    const m = cutNear(plan, e.t, .05); if (!m) return; const lo = shotAt(plan, (m.i - 1) * STEP).from, hi = shotAt(plan, m.i * STEP).to, a = Math.max(lo, m.i - 6), b = Math.min(hi - 1, m.i + 6);
+    plan.marks = plan.marks.filter(q => q !== m); for (const k of ALL) { const A = plan[k], p = A[a], q = A[b]; for (let i = a; i <= b; i++) A[i] = lerp(p, q, glide((i - a) / (b - a))); }
+  } else if (e.kind === 'shift') { // a cut moved earlier or later
+    const m = cutNear(plan, e.from, .05); if (!m) return; const was = m.i, lo = shotAt(plan, (was - 1) * STEP), hi = shotAt(plan, was * STEP), to = clamp(Math.round(e.to / STEP), lo.from + 3, hi.to - 3); if (to === was) return;
+    const back = to < was, still = back ? hi.still : lo.still, edge = back ? was : was - 1, v = ALL.map(k => plan[k][edge]);
+    for (let i = Math.min(to, was); i < Math.max(to, was); i++) { X[i] = still ? v[0] : plan.pathX[i]; Y[i] = still ? v[1] : plan.pathY[i]; Z[i] = v[2]; R[i] = still ? v[3] : 0; }
+    m.i = to;
   }
 }
 
@@ -131,9 +202,9 @@ export function versions(song) {
   const e = song.energy;
   const mood = song.silent ? 'No music found, so a middle setting' : e < .38 ? 'Slow song, so the camera stays calm' : e > .66 ? 'Lively song, so the camera moves big' : 'Steady song, so the camera stays balanced';
   return [
+    { name: 'Cuts and close-ups', note: 'Jumps to the face, pulls back, sways', s: { ...DEFAULTS, move: .5, zoom: .5, beat: 0, open: .8, cuts: 1, rock: .8 } },
     { name: 'Matches the song', note: mood, s: { ...DEFAULTS, move: lerp(.12, .85, e), zoom: lerp(.3, .55, e), beat: song.silent ? 0 : lerp(0, .6, e), open: lerp(.4, .6, e) } },
     { name: 'Slow and gentle', note: 'Drifts after the rat', s: { ...DEFAULTS, move: .06, zoom: .25, beat: 0, open: .35 } },
     { name: 'Big and dramatic', note: 'Moves with every step, closer in', s: { ...DEFAULTS, move: 1, zoom: .75, beat: .25, open: .65 } },
-    { name: 'Hits the beat', note: song.silent ? 'Needs music to show a difference' : 'Quick zooms on the strongest beats', s: { ...DEFAULTS, move: .4, zoom: .4, beat: 1, open: .55 } },
   ];
 }

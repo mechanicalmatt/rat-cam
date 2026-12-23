@@ -2,7 +2,7 @@
 import { Input, Output, Conversion, ALL_FORMATS, BlobSource, BufferTarget, Mp4OutputFormat, CanvasSink, AudioBufferSink } from '../vendor/mediabunny.min.js';
 import { Tracker } from './tracker.js';
 import { readSong } from './song.js';
-import { viewAt } from './camera.js';
+import { viewAt, render } from './camera.js';
 
 // lets the screen update without the long waits timers get in a background page
 const breathe = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); });
@@ -76,7 +76,7 @@ export class Clip {
     const { W, H } = this;
     const job = this.job = await Conversion.init({ input: this.input, output, tracks: 'primary', showWarnings: false, video: {
       codec: 'avc', bitrate: this.fps > 40 ? 36e6 : 24e6, forceTranscode: true, allowTransformationMetadata: false, processedWidth: 1080, processedHeight: 1920,
-      process: s => { const v = viewAt(plan, s.timestamp); s.draw(g, v.x * W, v.y * H, v.w * W, v.h * H, 0, 0, 1080, 1920); return canvas; },
+      process: s => { const v = viewAt(plan, s.timestamp); render(g, v, W, H, 1080, 1920, (...a) => s.draw(g, ...a)); return canvas; },
     } });
     if (!job.isValid || !job.utilizedTracks.includes(this.video)) throw new Error('This device could not write the finished video.');
     if (this.audio && !job.utilizedTracks.includes(this.audio)) throw new Error('The sound in this clip could not be kept, so nothing was saved.');

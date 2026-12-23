@@ -34,17 +34,21 @@ progress { width: 100%; height: 8px; accent-color: var(--brass); }
 .card canvas { flex: 1; min-height: 0; width: 100%; object-fit: contain; border-radius: 8px; }
 .card b { display: block; font-size: 15px; } .card span { display: block; font-size: 12.5px; line-height: 1.3; color: var(--dim); min-height: 2.6em; }
 
-#edit .stage { flex: 1 1 52%; } #edit .tray { flex: 1 1 48%; overflow: auto; align-content: start; overscroll-behavior: contain; }
+#edit .stage { flex: 1 1 50%; } #edit .tray { flex: 1 1 50%; overflow: auto; align-content: start; overscroll-behavior: contain; }
 .frame { position: relative; aspect-ratio: 9 / 16; height: min(100cqh, 100cqw * 16 / 9); border-radius: 10px; overflow: hidden; container-type: inline-size; }
 #pic { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
 #guide { position: absolute; inset: 0; pointer-events: none; font-size: 4.2cqw; color: #fffc; } #guide i { position: absolute; font-style: normal; border: 1px dashed #fff7; border-radius: 6px; padding: 1.5cqw 2cqw; text-shadow: 0 1px 3px #000a; }
 #guide .cap { top: 9%; left: 8%; right: 8%; height: 20%; display: grid; place-items: center; } #guide .user { left: 4%; right: 22%; bottom: 5%; height: 14%; display: flex; align-items: end; }
 #guide .icons { right: 2%; top: 47%; bottom: 7%; width: 14%; border: 0; padding: 0; display: flex; flex-direction: column; justify-content: space-between; align-items: center; } #guide .icons b { width: 10cqw; height: 10cqw; border: 1px dashed #fffa; border-radius: 50%; }
-.transport { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; } #play { min-width: 78px; padding: 8px 10px; }
-#line { width: 100%; height: 48px; touch-action: none; display: block; } output { font-variant-numeric: tabular-nums; font-size: 14px; color: var(--dim); min-width: 40px; text-align: right; }
+.transport { display: flex; gap: 8px; align-items: center; } .transport .btn { padding: 8px 12px; font-size: 15px; } #play { min-width: 68px; } #clock { flex: 1; text-align: left; } .transport .live { background: var(--brass); color: var(--ink); border-color: var(--brass); }
+#curve { width: 100%; height: 132px; touch-action: none; display: block; cursor: crosshair; }
+#line { width: 100%; height: 30px; touch-action: none; display: block; } output { font-variant-numeric: tabular-nums; font-size: 14px; color: var(--dim); min-width: 40px; text-align: right; }
 #ask { display: grid; grid-template-columns: 1fr auto; gap: 8px; } #words, textarea { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; width: 100%; min-width: 0; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; } .chips:empty { display: none; }
 .chip { background: none; border: 1px solid var(--line); border-radius: 99px; min-height: 40px; padding: 6px 13px; font-size: 14px; } .chip[aria-pressed=true] { background: var(--panel); border-color: #6c7482; } .chip.mine { border-color: var(--brass); } .chip.live { background: var(--brass); color: var(--ink); }
 
 dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 20px 20px 0 0; padding: 22px 20px calc(16px + env(safe-area-inset-bottom)); width: 100%; max-width: 560px; margin: auto auto 0; } dialog::backdrop { background: #000a; }
 dialog[open] { display: grid; gap: 12px; } dialog p { margin: 0; } #noteList { margin: 0; padding-left: 20px; max-height: 24vh; overflow: auto; } #noteList:empty { display: none; }
+
+.check { display: flex; gap: 10px; align-items: center; min-height: 44px; } .check input { width: 22px; height: 22px; accent-color: var(--brass); flex: none; } summary { min-height: 44px; padding: 10px 0; cursor: pointer; } #steps { max-height: 22vh; overflow: auto; margin: 0; padding-left: 20px; }
+#pic.aim { cursor: crosshair; outline: 3px solid var(--brass); outline-offset: -3px; }

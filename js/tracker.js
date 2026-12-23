@@ -30,8 +30,10 @@ for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
   const i = y * N + x, dx = x - N / 2, dy = y - N / 2;
   hann[i] = .25 * (1 - Math.cos(2 * Math.PI * x / (N - 1))) * (1 - Math.cos(2 * Math.PI * y / (N - 1)));
   goal.re[i] = Math.exp(-(dx * dx + dy * dy) / (2 * 2.2 * 2.2));
-  inside[i] = Math.hypot(dx, dy) < N / PAD / 2 ? 1 : 0;
+  const far = Math.hypot(dx, dy) / (N / PAD); inside[i] = far < 0.36 ? 1 : far < .55 ? 2 : 0; // 2 is the rim, which may be either
 }
+const near = new Float32Array(NN); // a head does not leap across the picture between two frames, so far matches count for less
+for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) near[y * N + x] = Math.exp(-((x - N / 2) ** 2 + (y - N / 2) ** 2) / (2 * (N / PAD * 0.3) ** 2));
 fft2(goal.re, goal.im);
 
 export class Tracker {
@@ -41,7 +43,7 @@ export class Tracker {
     this.grey = new Float32Array(NN); this.bins = new Uint16Array(NN); this.like = new Float32Array(4096).fill(.5);
     this.F = Array.from({ length: CH }, pair); this.A = null; this.B = new Float32Array(NN);
     this.learn(frame, 1);
-    this.slow = this.like.slice(); this.tint = this.colour(frame, x, y, size); this.ref = this.score(frame, x, y, size).v * .85;
+    this.slow = this.like.slice(); this.marked = this.like.slice(); this.tint = this.colour(frame, x, y, size); this.ref = this.score(frame, x, y, size).v * .85; this.tint0 = this.colour(frame, x, y, size, this.marked);
     this.first = { A: this.A.map(a => ({ re: a.re.slice(), im: a.im.slice() })), B: this.B.slice() };
   }
   sample(f, cx, cy, size) {
@@ -71,7 +73,7 @@ export class Tracker {
   learn(frame, rate) {
     this.sample(frame, this.x, this.y, this.size);
     const fg = new Float32Array(4096), bg = new Float32Array(4096); let nf = 0, nb = 0;
-    for (let k = 0; k < NN; k++) if (inside[k]) { fg[this.bins[k]]++; nf++; } else { bg[this.bins[k]]++; nb++; }
+    for (let k = 0; k < NN; k++) if (inside[k] === 1) { fg[this.bins[k]]++; nf++; } else if (!inside[k]) { bg[this.bins[k]]++; nb++; }
     for (let b = 0; b < 4096; b++) if (fg[b] || bg[b]) { const p = fg[b] / nf, q = bg[b] / nb; this.like[b] += (p / (p + q) - this.like[b]) * Math.min(1, rate * 2); }
     if (rate === 1) this.sample(frame, this.x, this.y, this.size);
     if (!this.A) this.A = Array.from({ length: CH }, pair);
@@ -92,19 +94,19 @@ export class Tracker {
     this.F.forEach((f, c) => { const a = model.A[c]; for (let k = 0; k < NN; k++) { R.re[k] += a.re[k] * f.re[k] - a.im[k] * f.im[k]; R.im[k] += a.re[k] * f.im[k] + a.im[k] * f.re[k]; } });
     for (let k = 0; k < NN; k++) { const d = model.B[k] + this.lambda; R.re[k] /= d; R.im[k] /= d; }
     fft2(R.re, R.im, -1);
-    let best = -1e9, at = 0; for (let k = 0; k < NN; k++) if (R.re[k] > best) { best = R.re[k]; at = k; }
+    let best = -1e9, at = 0, top = -1e9; for (let k = 0; k < NN; k++) { const v = R.re[k] * near[k]; if (v > top) { top = v; best = R.re[k]; at = k; } }
     const ix = at % N, iy = at / N | 0, g = (x, y) => R.re[((y + N) % N) * N + (x + N) % N];
     const sub = (l, c, r) => { const d = l - 2 * c + r; return Math.abs(d) < 1e-9 ? 0 : Math.max(-.5, Math.min(.5, .5 * (l - r) / d)); };
     const step = size * PAD / N;
     return { v: best / NN, size, x: cx + (ix - N / 2 + sub(g(ix - 1, iy), best, g(ix + 1, iy))) * step, y: cy + (iy - N / 2 + sub(g(ix, iy - 1), best, g(ix, iy + 1))) * step };
   }
   // how much of the circle has the rat's colours (0 to 1)
-  colour(f, cx, cy, size) {
+  colour(f, cx, cy, size, by = this.slow) {
     let sum = 0, n = 0;
     for (let j = -6; j <= 6; j++) for (let i = -6; i <= 6; i++) {
       if (i * i + j * j > 36) continue; const x = Math.round(cx + i * size / 14), y = Math.round(cy + j * size / 14); n++;
       if (x < 0 || y < 0 || x >= f.width || y >= f.height) continue;
-      const p = (y * f.width + x) * 4; sum += this.slow[(f.data[p] >> 4) << 8 | (f.data[p + 1] >> 4) << 4 | f.data[p + 2] >> 4];
+      const p = (y * f.width + x) * 4; sum += by[(f.data[p] >> 4) << 8 | (f.data[p + 1] >> 4) << 4 | f.data[p + 2] >> 4];
     }
     return sum / n;
   }
@@ -121,20 +123,20 @@ export class Tracker {
   step(frame) {
     let top = null;
     for (const k of [1, 1.035, 1 / 1.035]) { const r = this.score(frame, this.x, this.y, this.size * k); r.w = r.v * (k === 1 ? 1 : .985); if (!top || r.w > top.w) top = r; }
-    let sure = this.trust(frame, top), bar = this.lost ? .55 : .38;
+    let sure = this.trust(frame, top), bar = this.lost ? 0.34 : 0.3;
     if (sure < bar) { // lost: scan for the rat, wider the longer it has been gone
-      bar = .55; sure = 0;
+      bar = 0.34; sure = 0;
       for (const p of this.places(frame, this.size * (1.5 + this.lost * .25))) for (const model of [this, this.first]) {
         let r = this.score(frame, p.x, p.y, this.size, model); r = this.score(frame, r.x, r.y, this.size, model);
-        const t = this.trust(frame, r); if (t > sure) { sure = t; top = r; }
+        const t = this.trust(frame, r) * Math.exp(-.5 * (Math.hypot(r.x - this.x, r.y - this.y) / (this.size * Math.min(1.8, .8 + this.lost * .06))) ** 2); if (t > sure) { sure = t; top = r; }
       }
     }
     const ok = sure >= bar && top.x > 0 && top.y > 0 && top.x < frame.width && top.y < frame.height;
     if (ok) {
       this.x = top.x; this.y = top.y; this.lost = 0;
-      this.size = Math.max(this.size0 * .35, Math.min(this.size0 * 3, this.size + (top.size - this.size) * .5));
-      if (sure > .6) { // only learn from frames that clearly show the rat
-        this.ref += (top.v - this.ref) * .02; this.tint += (this.colour(frame, this.x, this.y, this.size) - this.tint) * .02; this.learn(frame, .03);
+      this.size = Math.max(this.size0 * .35, Math.min(this.size0 * 3, this.size + (top.size - this.size) * (sure > .6 ? .2 : .05)));
+      const tone = this.colour(frame, this.x, this.y, this.size) / this.tint; const like0 = this.colour(frame, this.x, this.y, this.size, this.marked) / this.tint0; if (like0 > .7 && (sure > .6 || tone > 0.8)) { // learn while it still has the rat's colours, so a turning head is not forgotten
+        this.ref += (top.v - this.ref) * .02; if (sure > .6) this.tint += (tone * this.tint - this.tint) * .02; this.learn(frame, .03);
         for (let b = 0; b < 4096; b++) this.slow[b] += (this.like[b] - this.slow[b]) * .01; // follows slow changes in light
       }
     } else this.lost++;

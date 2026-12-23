@@ -7,6 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Rat Cam">
+<link rel="icon" href="data:,">
 <link rel="manifest" href="app.webmanifest">
 <title>Rat Cam</title>
 <link rel="stylesheet" href="style.css">
@@ -29,6 +30,7 @@
       <div id="exampleList" class="chips"></div>
       <p id="taught" class="quiet" role="status"></p>
     </div>
+    <button class="plain" id="ideas2" data-quiet>Something to change in this app?</button>
     <p id="problem" class="problem" role="alert" hidden></p>
   </div>
 </section>
@@ -58,17 +60,20 @@
   <header><button class="plain" id="editBack">All four</button><button class="plain" id="undo" disabled>Undo</button><button class="btn main" id="save">Save video</button></header>
   <div class="stage"><div class="frame"><canvas id="pic" aria-label="Preview. Drag to move the camera, pinch to zoom."></canvas><div id="guide" aria-hidden="true"><i class="cap">Your big caption</i><i class="icons"><b></b><b></b><b></b><b></b></i><i class="user">Username and caption</i></div></div></div>
   <div class="tray">
-    <div class="transport"><button class="btn" id="play">Play</button><canvas id="line" aria-label="Timeline. Drag to move through the video."></canvas><output id="clock">0:00</output></div>
+    <div class="transport"><button class="btn" id="play">Play</button><output id="clock">0:00</output><button class="btn" id="cut">Cut here</button><button class="btn" id="close">Add a close-up</button></div>
+    <canvas id="line" aria-label="Timeline. Drag to move through the video."></canvas>
+    <canvas id="curve" aria-label="Zoom line. Swipe across to draw the zoom. Pull it up for closer or down for wider."></canvas>
+    <p id="reply" class="quiet" role="status"></p>
     <form id="ask"><input id="words" type="text" autocomplete="off" enterkeyhint="go" aria-label="Type a change" placeholder="Try: hold still from 5 to 8"><button class="btn">Change</button></form>
-    <p id="reply" class="quiet" role="status">Pause, then drag the picture to move the camera. Pinch to zoom.</p>
     <div id="edits" class="chips"></div>
     <div class="chips tools"><button class="chip" id="hold">Hold still from here</button><button class="chip" id="fix">Camera lost the rat?</button><button class="chip" id="guides" aria-pressed="true">Show caption areas</button></div>
     <label class="row"><span>Camera moves</span><input data-s="move" type="range" min="0" max="1" step=".01"></label>
     <label class="row"><span>Zoom</span><input data-s="zoom" type="range" min="0" max="1" step=".01"></label>
+    <label class="row"><span>Side-to-side sway</span><input data-s="rock" type="range" min="0" max="1" step=".01"></label>
     <label class="row"><span>Zoom on beats</span><input data-s="beat" type="range" min="0" max="1" step=".01"></label>
     <label class="row"><span>Opening zoom</span><input data-s="open" type="range" min="0" max="1" step=".01"></label>
     <p id="sharp" class="quiet"></p>
-    <button class="plain" id="ideas">Write a note about this app</button>
+    <button class="plain" id="ideas" data-quiet>Something to change in this app?</button>
   </div>
 </section>
 
@@ -80,12 +85,14 @@
   <form method="dialog"><button class="plain wide">Keep editing</button></form>
 </dialog>
 
-<dialog id="notes">
+<dialog id="notes" data-quiet>
   <h2>What should change in this app?</h2>
   <ul id="noteList"></ul>
   <textarea id="note" rows="3" aria-label="Your note" placeholder="Example: the opening zoom is too fast"></textarea>
-  <button class="btn main wide" id="sendNotes">Send notes</button>
-  <p class="quiet" id="noteSay">You choose who gets them, by text or email.</p>
+  <label class="check"><input type="checkbox" id="withSteps" checked> Send my last steps too, so it is clear what I mean</label>
+  <button class="btn main wide" id="sendNotes">Send</button>
+  <p class="quiet" id="noteSay">You choose who gets it, by text or email.</p>
+  <details><summary>See the steps that go with it</summary><ul id="steps" class="quiet"></ul></details>
   <form method="dialog"><button class="plain wide">Close</button></form>
 </dialog>
 <script type="module" src="js/main.js"></script>

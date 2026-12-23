@@ -28,7 +28,11 @@ export function understand(text, { s, dur, now }) {
     const hold = () => edit(a => ({ kind: 'hold', a: a[0], b: a[1] }), 'Camera holds still');
     const zoom = inn => edit(a => ({ kind: 'zoom', a: a[0], b: a[1], by: inn ? 1 + .18 * k : 1 / (1 + .18 * k) }), inn ? 'Closer' : 'Wider');
 
-    if (/\b(open|opening|intro|start|starting|beginning|first second|hook)\b/.test(c)) {
+    if (/\bcuts?\b|\bclose-?ups?\b|\bjumps?\b/.test(c) && !/jumpy/.test(c)) {
+      out.s.cuts = neg || off ? 0 : 1; out.did.push(out.s.cuts ? 'Cuts and close-ups are on' : 'Cuts and close-ups are off');
+    } else if (/\btilt|\brock|\bsway|side.to.side|\blean/.test(c)) {
+      if (off) { out.s.rock = 0; out.did.push('Sway is off'); } else { out.s.rock ??= 0; set('rock', (neg ? -.3 : .3) * k, neg ? 'Less sway' : 'More sway'); }
+    } else if (/\b(open|opening|intro|start|starting|beginning|first second|hook)\b/.test(c)) {
       const down = neg || /subtle|soft|small|slow|calm/.test(c);
       if (off) { out.s.open = 0; out.did.push('Opening zoom is off'); } else set('open', (down ? -.25 : .25) * k, down ? 'Softer opening zoom' : 'Stronger opening zoom');
     } else if (/\b(hold|still|freeze|stay put|static|lock)\b/.test(c) || /\b(dont|stop|no|not|shouldnt) (camera )?(mov|pan|follow)/.test(c)) {
