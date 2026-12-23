@@ -2,6 +2,7 @@ import { Clip, mend } from './media.js';
 import { makePlan, versions, viewAt, at, frame, render, headAt, shotAt, cutNear, STEP } from './camera.js';
 import { curve } from './curve.js';
 import * as trail from './trail.js';
+import { send } from './inbox.js';
 import { understand, stamp } from './words.js';
 import { Drift, measure, blend, toSettings } from './style.js';
 
@@ -259,11 +260,10 @@ $('share').onclick = () => navigator.share({ files: [ready] }).catch(e => { if (
 
 // ---- notes about the app, each with the last 12 steps
 const SCREENS = { start: 'Edit a video', mark: 'Tap the head', work: 'the waiting screen', pick: 'Pick your favorite', edit: 'the editing screen' }, listNotes = () => $('noteList').replaceChildren(...store.get('notes', []).map(n => Object.assign(document.createElement('li'), { textContent: n.text || n }))); let before = [];
-$('ideas').onclick = $('ideas2').onclick = () => { before = trail.steps(); $('steps').replaceChildren(...before.map(s => Object.assign(document.createElement('li'), { textContent: trail.line(s) }))); listNotes(); $('noteSay').textContent = 'You choose who gets it, by text or email.'; $('notes').showModal(); };
+$('ideas').onclick = $('ideas2').onclick = () => { before = trail.steps(); $('steps').replaceChildren(...before.map(s => Object.assign(document.createElement('li'), { textContent: trail.line(s) }))); listNotes(); $('noteSay').textContent = 'It goes straight to the person who builds this app.'; $('notes').showModal(); };
 $('sendNotes').onclick = async () => {
   const n = $('note').value.trim(), all = store.get('notes', []); if (n) { all.push({ text: n, at: new Date().toISOString(), screen: SCREENS[st.screen], steps: $('withSteps').checked ? before : [], phone: `Screen ${innerWidth} by ${innerHeight}` }); store.set('notes', all); $('note').value = ''; listNotes(); } if (!all.length) { $('noteSay').textContent = 'Write something first.'; return; }
-  const text = trail.message(all);
-  try { if (navigator.share) { await navigator.share({ text }); $('noteSay').textContent = 'Sent.'; } else { await navigator.clipboard.writeText(text); $('noteSay').textContent = 'Copied. Paste it into a message.'; } store.set('notes', []); listNotes(); } catch { $('noteSay').textContent = 'Not sent. Your note is kept here.'; }
+  store.set('notes', []); listNotes(); $('noteSay').textContent = 'Sending…'; const t = await send(all); $('noteSay').textContent = t; trail.result(t);
 };
 trail.watch(() => SCREENS[st.screen]); trail.add('Opened the video editor');
 listExamples();

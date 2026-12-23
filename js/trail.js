@@ -9,9 +9,8 @@ export function result(text) { const l = list.at(-1); if (l) { l.said = cut(text
 export const steps = () => list.map(s => ({ ...s }));
 const day = d => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), time = d => d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 export const line = s => `${time(new Date(s.at))}: ${s.text}${s.said ? `. The app said “${s.said}”` : ''}`;
-export function message(notes) {
-  return 'Rat Hub notes\n\n' + notes.map((n, i) => typeof n === 'string' ? `${i + 1}. ${n}` : [`${i + 1}. ${n.text}`, `Written ${day(new Date(n.at))}, ${time(new Date(n.at))}, on ${n.screen}`, ...(n.steps?.length ? ['Last steps before this note:', ...n.steps.map(s => '- ' + line(s))] : []), n.phone].filter(Boolean).join('\n')).join('\n\n');
-}
+// where a note was written and the steps before it, as plain lines
+export const details = n => [n.at && `Written ${day(new Date(n.at))}, ${time(new Date(n.at))}, on ${n.screen}`, ...(n.steps?.length ? ['Last steps before this note:', ...n.steps.map(s => '- ' + line(s))] : []), n.phone].filter(Boolean).join('\n');
 // Watches taps and changes for the whole page. where() names the screen in view.
 export function watch(where) {
   addEventListener('pageshow', e => { if (e.persisted) try { list = JSON.parse(localStorage.getItem(KEY)) || []; } catch {} }); // back from the video editor
