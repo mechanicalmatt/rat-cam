@@ -24,6 +24,12 @@ function fft2(re, im, sign = 1) {
   for (let y = 0; y < N; y++) fft1(re, im, y * N, 1, sign);
   for (let x = 0; x < N; x++) fft1(re, im, x, N, sign);
 }
+// two real pictures for the price of one: transform a + ib, then pull the two apart
+const mirror = new Uint16Array(NN); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) mirror[y * N + x] = ((N - y) % N) * N + (N - x) % N;
+function twin(A, B) {
+  const re = A.re, im = B.re; fft2(re, im);
+  for (let k = 0; k < NN; k++) { const m = mirror[k]; if (m < k) continue; const a = re[k], b = im[k], c = re[m], d = im[m]; re[k] = re[m] = (a + c) / 2; A.im[k] = (b - d) / 2; A.im[m] = -A.im[k]; im[k] = im[m] = (b + d) / 2; B.im[k] = (c - a) / 2; B.im[m] = -B.im[k]; }
+}
 const pair = () => ({ re: new Float32Array(NN), im: new Float32Array(NN) });
 const hann = new Float32Array(NN), goal = pair(), inside = new Uint8Array(NN);
 for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
@@ -60,7 +66,7 @@ export class Tracker {
       const v = r * .3 + gr * .59 + bl * .11; g[k] = v; sum += v; sq += v * v;
     }
     const m = sum / NN, sd = Math.sqrt(Math.max(1, sq / NN - m * m)), [f0, f1, f2, f3] = this.F;
-    for (const c of this.F) c.im.fill(0);
+    
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
       const k = j * N + i, w = hann[k];
       f0.re[k] = w * (g[k] - m) / sd;
@@ -68,7 +74,7 @@ export class Tracker {
       f2.re[k] = w * 2 * (g[j < N - 1 ? k + N : k] - g[j > 0 ? k - N : k]) / sd;
       f3.re[k] = w * 3 * (this.like[this.bins[k]] - .4);
     }
-    for (const c of this.F) fft2(c.re, c.im);
+    twin(f0, f1); twin(f2, f3);
   }
   learn(frame, rate) {
     this.sample(frame, this.x, this.y, this.size);
@@ -122,7 +128,8 @@ export class Tracker {
   }
   step(frame) {
     let top = null;
-    for (const k of [1, 1.035, 1 / 1.035]) { const r = this.score(frame, this.x, this.y, this.size * k); r.w = r.v * (k === 1 ? 1 : .985); if (!top || r.w > top.w) top = r; }
+    this.turn = !this.turn; // on a strong match, look for bigger and smaller on alternate frames; otherwise both
+    for (const k of this.sure > .85 ? [1, this.turn ? 1.035 : 1 / 1.035] : [1, 1.035, 1 / 1.035]) { const r = this.score(frame, this.x, this.y, this.size * k); r.w = r.v * (k === 1 ? 1 : .985); if (!top || r.w > top.w) top = r; }
     let sure = this.trust(frame, top), bar = this.lost ? 0.34 : 0.3;
     if (sure < bar) { // lost: scan for the rat, wider the longer it has been gone
       bar = 0.34; sure = 0;
@@ -132,6 +139,7 @@ export class Tracker {
       }
     }
     const ok = sure >= bar && top.x > 0 && top.y > 0 && top.x < frame.width && top.y < frame.height;
+    this.sure = ok ? sure : 0;
     if (ok) {
       this.x = top.x; this.y = top.y; this.lost = 0;
       this.size = Math.max(this.size0 * .35, Math.min(this.size0 * 3, this.size + (top.size - this.size) * (sure > .6 ? .2 : .05)));

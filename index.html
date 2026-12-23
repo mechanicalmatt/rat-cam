@@ -62,12 +62,12 @@
   <div class="stage"><div class="frame"><canvas id="pic" aria-label="Preview. Drag to move the camera, pinch to zoom."></canvas><div id="guide" aria-hidden="true"><i class="cap">Your big caption</i><i class="icons"><b></b><b></b><b></b><b></b></i><i class="user">Username and caption</i></div></div></div>
   <div class="tray">
     <div class="transport"><button class="btn" id="play">Play</button><output id="clock">0:00</output><button class="btn" id="cut">Cut here</button><button class="btn" id="close">Add a close-up</button></div>
-    <canvas id="line" aria-label="Timeline. Drag to move through the video."></canvas>
+    <canvas id="line" aria-label="Timeline. Drag to move through the video. Drag the gold ends to choose where it starts and stops."></canvas>
     <canvas id="curve" aria-label="Zoom line. Swipe across to draw the zoom. Pull it up for closer or down for wider."></canvas>
     <p id="reply" class="quiet" role="status"></p>
     <form id="ask"><input id="words" type="text" autocomplete="off" enterkeyhint="go" aria-label="Type a change" placeholder="Try: hold still from 5 to 8"><button class="btn">Change</button></form>
+    <div class="chips tools"><button class="chip" id="other">Try another move here</button><button class="chip" id="hold">Hold still from here</button><button class="chip" id="fix">Camera lost the rat?</button><button class="chip" id="guides" aria-pressed="true">Show caption areas</button></div>
     <div id="edits" class="chips"></div>
-    <div class="chips tools"><button class="chip" id="hold">Hold still from here</button><button class="chip" id="fix">Camera lost the rat?</button><button class="chip" id="guides" aria-pressed="true">Show caption areas</button></div>
     <label class="row"><span>Camera moves</span><input data-s="move" type="range" min="0" max="1" step=".01"></label>
     <label class="row"><span>Zoom</span><input data-s="zoom" type="range" min="0" max="1" step=".01"></label>
     <label class="row"><span>Side-to-side sway</span><input data-s="rock" type="range" min="0" max="1" step=".01"></label>

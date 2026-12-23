@@ -6,7 +6,7 @@ button, input, textarea { font: inherit; color: inherit; }
 button, label[for], a { cursor: pointer; touch-action: manipulation; }
 :focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
 /* the video must stay on the page, or iPhones stop updating it */
-#video { position: fixed; width: 2px; height: 2px; top: 0; left: 0; opacity: .01; pointer-events: none; }
+#video, .reader { position: fixed; width: 2px; height: 2px; top: 0; left: 0; opacity: .01; pointer-events: none; }
 section { display: none; position: fixed; inset: 0; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); max-width: 560px; margin: 0 auto; }
 section.on { display: flex; flex-direction: column; }
 header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px; min-height: 52px; }

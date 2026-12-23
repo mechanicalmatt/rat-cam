@@ -52,3 +52,20 @@ function blur(a, r) {
   for (let i = 0; i < n; i++) { const x = Math.max(0, i - r), y = Math.min(n, i + r + 1); o[i] = (s[y] - s[x]) / (y - x); }
   return o;
 }
+
+// Where the music starts and ends: the first and last note, ignoring street noise, footsteps and talking around it.
+// A note is loud next to the quiet parts and has a steady pitch. Returns null when the clip is already cut to the music.
+export function notes(x, rate) {
+  const by = Math.max(1, Math.round(rate / 11025)), r = rate / by, m = Math.floor(x.length / by), y = new Float32Array(m); for (let i = 0; i < m; i++) { let s = 0; for (let j = 0; j < by; j++) s += x[i * by + j]; y[i] = s / by; }
+  const hop = Math.round(r * .02), win = Math.round(r * .03), lo = Math.floor(r / 1100), hi = Math.ceil(r / 110), n = Math.floor((m - win - hi) / hop); if (n < 100) return null;
+  const loud = new Float32Array(n), pitch = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = i * hop; let e = 0; for (let j = 0; j < win; j++) e += y[a + j] ** 2; loud[i] = 10 * Math.log10(e / win + 1e-9); let e2 = 0, best = 0; for (let j = 0; j < win; j++) e2 += y[a + lo + j] ** 2;
+    for (let l = lo; l <= hi; l++) { let c = 0; for (let j = 0; j < win; j += 2) c += y[a + j] * y[a + l + j]; const q = 2 * c / Math.sqrt(e * e2 + 1e-12); if (q > best) best = q; e2 += y[a + l + win] ** 2 - y[a + l] ** 2; } pitch[i] = best;
+  }
+  const near = blur(loud, 2), tone = blur(pitch, 3), order = [...near].sort((p, q) => p - q), floor = order[Math.floor(n * .03)], top = order[Math.floor(n * .85)]; if (top < -55) return null;
+  const bar = Math.max(top - 16, floor + Math.min(9, (top - floor) * .4)), on = near.map((v, i) => v > bar && tone[i] > .5 ? 1 : 0), most = (a, b) => { let s = 0, c = 0; for (let i = Math.max(0, a); i < Math.min(n, b); i++) { s += on[i]; c++; } return c ? s / c : 0; };
+  let a = 0; while (a < n && !(on[a] && most(a, a + 6) > .6 && most(a, a + 100) > .25)) a++; let b = n - 1; while (b > a && !(on[b] && most(b - 5, b + 1) > .6 && most(b - 99, b + 1) > .25)) b--; if (b - a < 100) return null;
+  const quiet = bar - 5; for (let k = 0; a > 0 && near[a - 1] > quiet && near[a - 1] < near[a] + 1 && k < 10; k++) a--; for (let k = 0; b < n - 1 && near[b + 1] > quiet && k < 40; k++) b++;
+  return { from: Math.max(0, a * .02 + .02), to: Math.min(x.length / rate, b * .02 + .06) };
+}

@@ -1,14 +1,14 @@
 // The zoom line: one line for the whole video, high when the camera is close. Swipe across to draw it,
 // pull it up or down to bend it, and slide the knobs to move a cut.
 import { STEP, CLOSEST, shotAt } from './camera.js';
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), TOP = Math.log(CLOSEST), LONG = 18, PART = 12;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), TOP = Math.log(CLOSEST), LONG = 18, PART = 12, PAD = 20; // PAD lines it up with the timeline above
 
 export function curve(c, o) { // o: plan(), dur(), time(), beats(), seek(t), show(Z), drawn(Z, touched), moved(from, to), tapped(t, onCut)
   let g = null; const dpr = () => window.devicePixelRatio || 1;
   // long videos show a 12 second part around the current moment
   const part = () => { if (g) return g.part; const d = o.dur(); if (d <= LONG) return [0, d]; const a = clamp(o.time() - PART / 2, 0, d - PART); return [a, a + PART]; };
   const box = () => { const b = c.getBoundingClientRect(); return { w: b.width, h: b.height, x: b.left, y: b.top }; }, KNOB = 22, FOOT = 8;
-  const toT = (x, w) => { const [a, b] = part(); return clamp(a + x / w * (b - a), 0, o.dur()); }, toX = (t, w) => { const [a, b] = part(); return (t - a) / (b - a) * w; };
+  const toT = (x, w) => { const [a, b] = part(); return clamp(a + (x - PAD) / (w - PAD * 2) * (b - a), 0, o.dur()); }, toX = (t, w) => { const [a, b] = part(); return PAD + (t - a) / (b - a) * (w - PAD * 2); };
   const toY = (z, h) => KNOB + (1 - Math.log(z) / TOP) * (h - KNOB - FOOT), toZ = (y, h) => Math.exp(clamp(1 - (y - KNOB) / (h - KNOB - FOOT), 0, 1) * TOP);
   const where = e => { const b = box(); return { x: clamp(e.clientX - b.x, 0, b.w), y: e.clientY - b.y, ...{ w: b.w, h: b.h } }; };
 
@@ -34,7 +34,7 @@ export function curve(c, o) { // o: plan(), dur(), time(), beats(), seek(t), sho
   };
   const end = e => {
     if (!g || e.pointerId !== g.id) return; const d = g, p = d.last, plan = o.plan(); g = null; if (e.type === 'pointercancel') { o.show(null); return; }
-    if (!d.mode) { const [a, b] = d.part; if (d.cut) o.tapped(d.cut.i * STEP, true); else o.tapped(clamp(a + d.from.x / p.w * (b - a), 0, o.dur()), false); return; }
+    if (!d.mode) { const [a, b] = d.part; if (d.cut) o.tapped(d.cut.i * STEP, true); else o.tapped(clamp(a + (d.from.x - PAD) / (p.w - PAD * 2) * (b - a), 0, o.dur()), false); return; }
     if (d.mode === 'cut') { o.moved(d.cut.i * STEP, d.to); return; }
     if (d.mode === 'draw') smoothOut(d, plan);
     o.drawn(d.Z, d.hit);
@@ -53,6 +53,7 @@ export function curve(c, o) { // o: plan(), dur(), time(), beats(), seek(t), sho
     x.fillStyle = '#e3b04b1f'; x.fill(fill); x.strokeStyle = '#e3b04b'; x.lineWidth = 3; x.lineJoin = 'round'; x.lineCap = 'round'; x.stroke(path);
     for (const m of marks) { const live = g?.cut === m && g.to !== undefined, X = toX(live ? g.to : m.i * STEP, W); x.strokeStyle = live ? '#fff' : '#a5acb8'; x.lineWidth = 1; x.setLineDash([3, 4]); x.beginPath(); x.moveTo(X, 14); x.lineTo(X, H); x.stroke(); x.setLineDash([]); x.fillStyle = live ? '#fff' : '#a5acb8'; x.beginPath(); x.roundRect(X - 6, 4, 12, 12, 4); x.fill(); }
     x.font = '12px system-ui, sans-serif'; x.textBaseline = 'middle'; const label = (s, y) => { x.lineWidth = 4; x.strokeStyle = '#1d2128'; x.strokeText(s, 8, y); x.fillStyle = '#a5acb8'; x.fillText(s, 8, y); }; label('Closer', KNOB + 8); label('Wider', H - 14);
+    x.fillStyle = '#0f1115b0'; if (plan.from > a) x.fillRect(0, 0, toX(plan.from, W), H); if (plan.to < b) x.fillRect(toX(plan.to, W), 0, W, H); // cut off, so not in the finished video
     const P = toX(t, W); x.fillStyle = '#fff'; x.fillRect(P - 1, 0, 2, H); x.restore();
   };
 }
