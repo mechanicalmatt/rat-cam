@@ -14,6 +14,12 @@ function show(name) { st.screen = name; for (const s of document.querySelectorAl
 function fail(e) { console.error(e); show('start'); video.pause(); $('problem').textContent = e.message || 'Something went wrong. Try that video again.'; $('problem').hidden = false; }
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } } };
 
+// inside Rat Hub, this page is one part of the app: it shares the menu, the front code and the trail of steps
+if (/\/cam\/(index\.html)?$/.test(location.pathname)) {
+  let known = true; try { known = !!localStorage.getItem('rat-hub-in'); } catch {} if (!known) location.replace('../');
+  for (const e of document.querySelectorAll('.inside')) e.hidden = false;
+}
+
 // ---- choose
 $('file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) load(f).catch(fail); };
 async function load(file) {
@@ -252,12 +258,12 @@ $('save').onclick = async () => {
 $('share').onclick = () => navigator.share({ files: [ready] }).catch(e => { if (e.name !== 'AbortError') { $('done').close(); say('Sharing did not open. Use “Save as a file” instead.'); } });
 
 // ---- notes about the app, each with the last 12 steps
-const SCREENS = { start: 'the first screen', mark: 'Tap the head', work: 'the waiting screen', pick: 'Pick your favorite', edit: 'the editing screen' }, listNotes = () => $('noteList').replaceChildren(...store.get('notes', []).map(n => Object.assign(document.createElement('li'), { textContent: n.text || n }))); let before = [];
+const SCREENS = { start: 'Edit a video', mark: 'Tap the head', work: 'the waiting screen', pick: 'Pick your favorite', edit: 'the editing screen' }, listNotes = () => $('noteList').replaceChildren(...store.get('notes', []).map(n => Object.assign(document.createElement('li'), { textContent: n.text || n }))); let before = [];
 $('ideas').onclick = $('ideas2').onclick = () => { before = trail.steps(); $('steps').replaceChildren(...before.map(s => Object.assign(document.createElement('li'), { textContent: trail.line(s) }))); listNotes(); $('noteSay').textContent = 'You choose who gets it, by text or email.'; $('notes').showModal(); };
 $('sendNotes').onclick = async () => {
   const n = $('note').value.trim(), all = store.get('notes', []); if (n) { all.push({ text: n, at: new Date().toISOString(), screen: SCREENS[st.screen], steps: $('withSteps').checked ? before : [], phone: `Screen ${innerWidth} by ${innerHeight}` }); store.set('notes', all); $('note').value = ''; listNotes(); } if (!all.length) { $('noteSay').textContent = 'Write something first.'; return; }
   const text = trail.message(all);
   try { if (navigator.share) { await navigator.share({ text }); $('noteSay').textContent = 'Sent.'; } else { await navigator.clipboard.writeText(text); $('noteSay').textContent = 'Copied. Paste it into a message.'; } store.set('notes', []); listNotes(); } catch { $('noteSay').textContent = 'Not sent. Your note is kept here.'; }
 };
-trail.watch(() => SCREENS[st.screen]); trail.add('Opened the app');
+trail.watch(() => SCREENS[st.screen]); trail.add('Opened the video editor');
 listExamples();
